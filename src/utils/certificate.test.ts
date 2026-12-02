@@ -58,6 +58,16 @@ test('formatShareText includes title, nickname, faction, rank, score, Lu Bu stat
   });
   assert.ok(anonText.includes('무명 영웅'));
   assert.ok(anonText.includes('여포 토벌: 미출현'));
+
+  const scenario190Text = formatShareText({
+    ...SAMPLE_CERT,
+    scenarioId: 'anti_dongzhuo',
+    factionId: 'dongzhuo',
+    lubuSpawned: true,
+    lubuDefeated: true,
+  });
+  assert.ok(scenario190Text.includes('190 반동탁 연합'));
+  assert.ok(scenario190Text.includes('황건적 토벌: 토벌 완료 (+1,500점)'));
 });
 
 test('isInAppBrowser detects KakaoTalk and major in-app WebViews while returning false for standard browsers', () => {

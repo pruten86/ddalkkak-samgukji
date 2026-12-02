@@ -1,9 +1,14 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { FACTIONS } from '../game/data';
 import {
   EMOTION_BADGES,
   EMOTION_LABELS,
   PORTRAIT_CROPS,
+  PORTRAIT_SEALS,
+  PORTRAIT_SHEET_HEIGHT,
+  PORTRAIT_SHEET_WIDTH,
+  isSealPortraitFaction,
+  isSpritePortraitFaction,
   type PortraitEmotion,
 } from '../game/portraits';
 import type { FactionId } from '../game/types';
@@ -24,6 +29,14 @@ const SIZE_CLASSES: Record<PortraitSize, string> = {
   md: 'h-14 w-14',
   lg: 'h-[68px] w-[68px]',
   xl: 'h-24 w-24',
+};
+
+const SEAL_FONT_CLASSES: Record<PortraitSize, string> = {
+  xs: 'text-[17px]',
+  sm: 'text-[21px]',
+  md: 'text-[26px]',
+  lg: 'text-[32px]',
+  xl: 'text-[44px]',
 };
 
 const BADGE_SIZE_CLASSES: Record<PortraitSize, string> = {
@@ -51,13 +64,21 @@ export function LordPortrait({
   className = '',
   ariaLabel,
 }: LordPortraitProps) {
+  const [sheetFailed, setSheetFailed] = useState(false);
+
   const factionInfo = FACTIONS[faction];
   const badge = EMOTION_BADGES[emotion];
   const isNeutral = faction === 'neutral';
-  const crop = isNeutral ? null : PORTRAIT_CROPS[faction];
+  const crop = isSpritePortraitFaction(faction) ? PORTRAIT_CROPS[faction] : null;
+  const seal = isSealPortraitFaction(faction) ? PORTRAIT_SEALS[faction] : null;
+  const useSprite = Boolean(crop && !sheetFailed);
+
+  useEffect(() => {
+    setSheetFailed(false);
+  }, [crop?.imageUrl]);
 
   // Dynamic border & aura styling based on emotion
-  let borderColor = crop ? crop.ringColor : '#73685c';
+  let borderColor = crop ? crop.ringColor : seal ? seal.ringColor : '#73685c';
   let frameExtraClass = '';
   if (emotion === 'victory') {
     borderColor = '#d4a017';
@@ -66,22 +87,30 @@ export function LordPortrait({
     borderColor = '#dc2626';
     frameExtraClass = 'portrait-ring-fire';
   } else if (emotion === 'appear') {
-    borderColor = '#581c5c';
+    borderColor = crop ? crop.ringColor : '#581c5c';
     frameExtraClass = 'portrait-ring-appear';
   }
 
-  const spriteStyle: CSSProperties | undefined = crop
+  const defeatFilter = emotion === 'defeat' ? 'grayscale(65%) brightness(0.92)' : undefined;
+
+  const spriteImgStyle: CSSProperties | undefined = crop
     ? {
-        backgroundImage: `url("${crop.imageUrl}")`,
-        backgroundPosition: crop.bgPosition,
-        backgroundSize: crop.bgSize,
-        backgroundRepeat: 'no-repeat',
-        backgroundColor: crop.backdropColor,
-        filter: emotion === 'defeat' ? 'grayscale(65%) brightness(0.92)' : undefined,
+        position: 'absolute',
+        maxWidth: 'none',
+        width: `${(PORTRAIT_SHEET_WIDTH / crop.cropSize) * 100}%`,
+        height: `${(PORTRAIT_SHEET_HEIGHT / crop.cropSize) * 100}%`,
+        left: `${(0.5 - crop.cx / crop.cropSize) * 100}%`,
+        top: `${(0.5 - crop.cy / crop.cropSize) * 100}%`,
+        filter: defeatFilter,
       }
-    : {
-        filter: emotion === 'defeat' ? 'grayscale(65%) brightness(0.92)' : undefined,
-      };
+    : undefined;
+
+  const sealStyle: CSSProperties | undefined = seal
+    ? {
+        background: `radial-gradient(circle at 32% 28%, ${seal.bgColor} 0%, ${seal.darkColor} 100%)`,
+        filter: emotion === 'defeat' ? 'grayscale(65%) brightness(0.9)' : undefined,
+      }
+    : undefined;
 
   const accessibleLabel =
     ariaLabel ??
@@ -93,17 +122,21 @@ export function LordPortrait({
       aria-label={accessibleLabel}
       data-testid={`lord-portrait-${faction}`}
       data-emotion={emotion}
+      data-portrait-kind={isNeutral ? 'neutral' : useSprite ? 'sprite' : 'seal'}
       className={`relative inline-flex shrink-0 select-none items-center justify-center ${SIZE_CLASSES[size]} ${EMOTION_ANIM_CLASS[emotion]} ${className}`}
     >
       {/* Circular Portrait Frame */}
       <div
         className={`relative h-full w-full overflow-hidden rounded-full border-2 shadow-sm transition-[border-color,box-shadow] duration-200 ${frameExtraClass}`}
-        style={{ borderColor }}
+        style={{
+          borderColor,
+          backgroundColor: crop ? crop.backdropColor : undefined,
+        }}
       >
         {isNeutral ? (
           <div
             className="flex h-full w-full items-center justify-center bg-gradient-to-b from-[#ebe1cd] to-[#d2c3a7]"
-            style={spriteStyle}
+            style={{ filter: defeatFilter }}
           >
             {/* Antique-map fortress shield emblem for neutral warlords */}
             <svg
@@ -125,12 +158,43 @@ export function LordPortrait({
               <rect x="18.2" y="21" width="3.6" height="5" rx="1.6" fill="#544a40" />
             </svg>
           </div>
-        ) : (
-          <div
-            className="h-full w-full transition-[filter] duration-200"
-            style={spriteStyle}
+        ) : useSprite && crop ? (
+          <img
+            src={crop.imageUrl}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            referrerPolicy="no-referrer"
+            onError={() => setSheetFailed(true)}
+            className="pointer-events-none select-none transition-[filter] duration-200"
+            style={spriteImgStyle}
           />
-        )}
+        ) : seal ? (
+          <div
+            className="relative flex h-full w-full items-center justify-center transition-[filter] duration-200"
+            style={sealStyle}
+          >
+            {/* Carved inner antique seal frame (safe fallback if portrait sheet fails) */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-[3px] rounded-full border"
+              style={{ borderColor: seal.innerBorderColor }}
+            />
+            <span
+              aria-hidden="true"
+              className={`font-display font-black leading-none tracking-tight ${SEAL_FONT_CLASSES[size]}`}
+              style={{
+                color: seal.glyphColor,
+                textShadow:
+                  faction === 'yellow_turban'
+                    ? '0 1px 0 rgba(255, 245, 200, 0.45)'
+                    : '0 1px 3px rgba(0, 0, 0, 0.45)',
+              }}
+            >
+              {seal.hanja}
+            </span>
+          </div>
+        ) : null}
 
         {/* Subtle antique inner rim */}
         <span

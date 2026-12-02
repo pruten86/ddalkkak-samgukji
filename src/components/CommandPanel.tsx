@@ -1,9 +1,10 @@
 import { Flame, Shield, Swords, Users } from 'lucide-react';
-import { FACTIONS, MIN_GARRISON_TROOPS } from '../game/data';
+import { FACTIONS } from '../game/data';
 import {
   canUseFireAttack,
   getFireApCost,
   getFireDamageRange,
+  getMinGarrisonTroops,
   getRecruitAmount,
   getSendTroops,
 } from '../game/engine';
@@ -67,10 +68,13 @@ export function CommandPanel({
   const isPlayerCity = selectedCity?.owner === playerFaction;
   const canAct = !isAiTurn && ap > 0 && isPlayerCity;
   const recruitGain = getRecruitAmount(playerFaction);
+  const minGarrison = getMinGarrisonTroops(playerFaction);
 
   const sendPreview =
-    selectedCity && isPlayerCity ? getSendTroops(selectedCity.troops, marchRatio) : 0;
-  const canMarch = canAct && (selectedCity?.troops ?? 0) > MIN_GARRISON_TROOPS;
+    selectedCity && isPlayerCity
+      ? getSendTroops(selectedCity.troops, marchRatio, playerFaction)
+      : 0;
+  const canMarch = canAct && (selectedCity?.troops ?? 0) > minGarrison;
 
   const hasAdjacentEnemy =
     selectedCity && isPlayerCity

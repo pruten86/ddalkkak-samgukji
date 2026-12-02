@@ -1,4 +1,5 @@
 import type {
+  AmbushFactionId,
   CityDefinition,
   CityId,
   FactionConfig,
@@ -8,6 +9,17 @@ import type {
 } from './types';
 
 export const PLAYABLE_FACTIONS: PlayableFactionId[] = ['shu', 'wei', 'wu'];
+export const ALL_PLAYABLE_FACTIONS: PlayableFactionId[] = [
+  'shu',
+  'wei',
+  'wu',
+  'dongzhuo',
+  'yuanshao',
+  'sunjian',
+  'sunce',
+];
+export const AMBUSH_FACTIONS: AmbushFactionId[] = ['lubu', 'yellow_turban', 'yuanshu'];
+
 export const ALL_CITY_IDS: CityId[] = [
   'beiping',
   'ye',
@@ -72,6 +84,66 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     recruitMult: 1.0,
     startSummary: '건업(70) · 시상(55)',
   },
+  dongzhuo: {
+    id: 'dongzhuo',
+    name: '동탁군 (동탁)',
+    shortName: '동탁',
+    ruler: '동탁',
+    color: '#4a192c',
+    darkColor: '#2c0d19',
+    softBg: '#f2e4ea',
+    traitName: '폭정',
+    traitSummary: '공격 +20% · 점령 약탈 +15 · 징병 -15%',
+    attackMult: 1.2,
+    defenseMult: 1.0,
+    recruitMult: 0.85,
+    startSummary: '장안(70) · 한중(55)',
+  },
+  yuanshao: {
+    id: 'yuanshao',
+    name: '원소군 (원소)',
+    shortName: '원소',
+    ruler: '원소',
+    color: '#137a63',
+    darkColor: '#0c5242',
+    softBg: '#e1f2ee',
+    traitName: '명문',
+    traitSummary: '매 턴 보유 성지마다 병력 +6',
+    attackMult: 1.0,
+    defenseMult: 1.0,
+    recruitMult: 1.0,
+    startSummary: '업(70) · 북평(55)',
+  },
+  sunjian: {
+    id: 'sunjian',
+    name: '손견군 (손견)',
+    shortName: '손견',
+    ruler: '손견',
+    color: '#c84b31',
+    darkColor: '#8b301d',
+    softBg: '#fbe8e3',
+    traitName: '맹호',
+    traitSummary: '공격 +15% · 최소 잔류 1명',
+    attackMult: 1.15,
+    defenseMult: 1.0,
+    recruitMult: 1.0,
+    startSummary: '장사(70) · 시상(55)',
+  },
+  sunce: {
+    id: 'sunce',
+    name: '손책군 (손책)',
+    shortName: '손책',
+    ruler: '손책',
+    color: '#d94826',
+    darkColor: '#942d15',
+    softBg: '#fde8e2',
+    traitName: '강습',
+    traitSummary: '공격 +25% · 방어 -15%',
+    attackMult: 1.25,
+    defenseMult: 0.85,
+    recruitMult: 1.0,
+    startSummary: '건업(70) · 회계(55)',
+  },
   neutral: {
     id: 'neutral',
     name: '군웅',
@@ -100,6 +172,34 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     defenseMult: 1.1,
     recruitMult: 1.15,
   },
+  yellow_turban: {
+    id: 'yellow_turban',
+    name: '황건적',
+    shortName: '황건',
+    ruler: '장각',
+    color: '#e0a400',
+    darkColor: '#8a5a00',
+    softBg: '#fdf2c8',
+    traitName: '봉기',
+    traitSummary: '공격 -15% · 방어 -15% · 징병 +40%',
+    attackMult: 0.85,
+    defenseMult: 0.85,
+    recruitMult: 1.4,
+  },
+  yuanshu: {
+    id: 'yuanshu',
+    name: '원술군',
+    shortName: '원술',
+    ruler: '원술',
+    color: '#7e2260',
+    darkColor: '#52133e',
+    softBg: '#f6e4f0',
+    traitName: '옥새',
+    traitSummary: '방어 +20% · 매 턴 본진 +20',
+    attackMult: 1.0,
+    defenseMult: 1.2,
+    recruitMult: 1.0,
+  },
 };
 
 export const INITIAL_CITIES: CityDefinition[] = [
@@ -110,6 +210,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 70,
     initialOwner: 'neutral',
     initialTroops: 45,
+    neutralTroops: 45,
     adjacent: ['ye'],
   },
   {
@@ -119,6 +220,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 130,
     initialOwner: 'neutral',
     initialTroops: 60,
+    neutralTroops: 60,
     adjacent: ['beiping', 'luoyang', 'xuchang', 'xiapi'],
   },
   {
@@ -128,6 +230,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 210,
     initialOwner: 'neutral',
     initialTroops: 55,
+    neutralTroops: 55,
     adjacent: ['luoyang', 'hanzhong'],
   },
   {
@@ -137,6 +240,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 215,
     initialOwner: 'neutral',
     initialTroops: 75,
+    neutralTroops: 75,
     adjacent: ['changan', 'ye', 'xuchang', 'xiangyang'],
     isImperial: true,
   },
@@ -147,6 +251,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 255,
     initialOwner: 'wei',
     initialTroops: 70,
+    neutralTroops: 60,
     adjacent: ['ye', 'luoyang', 'xiapi', 'hefei', 'xiangyang'],
   },
   {
@@ -156,6 +261,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 225,
     initialOwner: 'wei',
     initialTroops: 55,
+    neutralTroops: 55,
     adjacent: ['ye', 'xuchang', 'hefei', 'jianye'],
   },
   {
@@ -165,6 +271,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 290,
     initialOwner: 'neutral',
     initialTroops: 50,
+    neutralTroops: 50,
     adjacent: ['changan', 'chengdu', 'xiangyang'],
   },
   {
@@ -174,6 +281,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 390,
     initialOwner: 'shu',
     initialTroops: 70,
+    neutralTroops: 60,
     adjacent: ['hanzhong', 'jiangling'],
   },
   {
@@ -183,6 +291,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 330,
     initialOwner: 'neutral',
     initialTroops: 60,
+    neutralTroops: 60,
     adjacent: ['luoyang', 'xuchang', 'hanzhong', 'jiangling', 'chaisang'],
   },
   {
@@ -192,6 +301,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 405,
     initialOwner: 'shu',
     initialTroops: 55,
+    neutralTroops: 55,
     adjacent: ['chengdu', 'xiangyang', 'changsha'],
   },
   {
@@ -201,6 +311,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 315,
     initialOwner: 'neutral',
     initialTroops: 55,
+    neutralTroops: 55,
     adjacent: ['xuchang', 'xiapi', 'jianye', 'chaisang'],
   },
   {
@@ -210,6 +321,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 345,
     initialOwner: 'wu',
     initialTroops: 70,
+    neutralTroops: 60,
     adjacent: ['xiapi', 'hefei', 'chaisang', 'kuaiji'],
   },
   {
@@ -219,6 +331,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 395,
     initialOwner: 'wu',
     initialTroops: 55,
+    neutralTroops: 55,
     adjacent: ['xiangyang', 'hefei', 'jianye', 'changsha', 'kuaiji'],
   },
   {
@@ -228,6 +341,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 465,
     initialOwner: 'neutral',
     initialTroops: 45,
+    neutralTroops: 45,
     adjacent: ['jiangling', 'chaisang', 'kuaiji'],
   },
   {
@@ -237,6 +351,7 @@ export const INITIAL_CITIES: CityDefinition[] = [
     y: 455,
     initialOwner: 'neutral',
     initialTroops: 45,
+    neutralTroops: 45,
     adjacent: ['jianye', 'chaisang', 'changsha'],
   },
 ];
@@ -244,6 +359,10 @@ export const INITIAL_CITIES: CityDefinition[] = [
 export const BASE_RECRUIT_TROOPS = 35;
 export const LUOYANG_TURN_BONUS = 20;
 export const LUOYANG_DEFENSE_BONUS = 0.1;
+export const DONGZHUO_PLUNDER_TROOPS = 15;
+export const YUANSHAO_TURN_CITY_BONUS = 6;
+export const SUNJIAN_MIN_GARRISON_TROOPS = 1;
+export const YUANSHU_TURN_CAPITAL_BONUS = 20;
 export const FIRE_MINOR_LOSS_RATE = 0.2;
 export const FIRE_NORMAL_LOSS_RATE = 0.3;
 export const FIRE_GREAT_LOSS_RATE = 0.45; // Southeast Wind only (+10%p -> 55%)
@@ -259,9 +378,21 @@ export const NEUTRAL_TROOP_CAP = 80;
 export const MAX_AP = 2;
 
 export function getStartingCityForFaction(faction: PlayableFactionId): CityId {
-  if (faction === 'shu') return 'chengdu';
-  if (faction === 'wei') return 'xuchang';
-  return 'jianye';
+  switch (faction) {
+    case 'shu':
+      return 'chengdu';
+    case 'wei':
+      return 'xuchang';
+    case 'wu':
+    case 'sunce':
+      return 'jianye';
+    case 'dongzhuo':
+      return 'changan';
+    case 'yuanshao':
+      return 'ye';
+    case 'sunjian':
+      return 'changsha';
+  }
 }
 
 export const VICTORY_RANKS: readonly VictoryRank[] = ['SS', 'S', 'A', 'B', 'C', 'D', 'E'] as const;

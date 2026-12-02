@@ -6,6 +6,7 @@ import {
   calculateAchievementScore,
   calculateVictoryRank,
   canUseFireAttack,
+  checkAmbushAppearance,
   checkLuBuAppearance,
   countTerritories,
   createInitialCities,
@@ -14,13 +15,16 @@ import {
   executeMarchOrTransport,
   executeRecruit,
   formatEliminationRewardMessage,
+  getAttackMultiplier,
   getCombatForecast,
   getDefenseMultiplier,
   getFireApCost,
   getFireDamageRange,
   getFireLossRate,
+  getMinGarrisonTroops,
   getRecruitAmount,
   getSendTroops,
+  hasDefeatedAmbush,
   hasDefeatedLuBu,
   isMajorEliminationReward,
   planAiAction,
@@ -30,6 +34,7 @@ import {
   rollFireOutcome,
   triggerThreeTurnEvent,
 } from './engine';
+import { SCENARIO_ORDER, getScenarioConfig } from './scenarios';
 import type { CityId } from './types';
 
 test('15 cities data matches exact count, coordinates, and symmetric adjacency', () => {
@@ -257,7 +262,7 @@ test('3-turn random events produce valid states and victory ranks match exact cu
   for (let i = 0; i < 5; i++) {
     const res = triggerThreeTurnEvent(cities, 'shu', () => i / 5 + 0.01);
     assert.ok(res.eventModal.title.length > 0);
-    assert.equal(Object.keys(countTerritories(res.cities)).length, 5);
+    assert.equal(Object.keys(countTerritories(res.cities)).length, 11);
   }
 
   assert.equal(calculateVictoryRank(1).rank, 'SS');
@@ -517,6 +522,168 @@ test('Southeast Wind event grants +1 AP, 2 fire uses (Wu: 1st 0 AP / 2nd 1 AP), 
   assert.equal(canUseFireAttack('wei', 2, 0, evWu.maxFireUsesThisTurn), true);
   assert.equal(canUseFireAttack('wei', 1, 1, evWu.maxFireUsesThisTurn), true);
   assert.equal(canUseFireAttack('wei', 1, 2, evWu.maxFireUsesThisTurn), false);
+});
+
+test('all 3 scenarios initialize with 3 major factions (2 cities each: 70 & 55) + 9 neutral cities = 15 total', () => {
+  for (const scenarioId of SCENARIO_ORDER) {
+    const scenario = getScenarioConfig(scenarioId);
+    const cities = createInitialCities(scenarioId);
+    const counts = countTerritories(cities);
+
+    assert.equal(counts.neutral, 9, `${scenarioId} must have 9 neutral cities`);
+    assert.equal(cities.luoyang.owner, 'neutral', `${scenarioId} Luoyang starts neutral`);
+    assert.equal(cities.luoyang.troops, 75, `${scenarioId} Luoyang starts with 75 troops`);
+
+    let majorTotal = 0;
+    for (const f of scenario.majorFactions) {
+      assert.equal(counts[f], 2, `${scenarioId} faction ${f} starts with 2 cities`);
+      majorTotal += counts[f];
+    }
+    assert.equal(majorTotal + counts.neutral, 15);
+  }
+
+  // Spot-check 190 Anti-Dong Zhuo placements
+  const cities190 = createInitialCities('anti_dongzhuo');
+  assert.deepEqual([cities190.changan.owner, cities190.changan.troops], ['dongzhuo', 70]);
+  assert.deepEqual([cities190.hanzhong.owner, cities190.hanzhong.troops], ['dongzhuo', 55]);
+  assert.deepEqual([cities190.ye.owner, cities190.ye.troops], ['yuanshao', 70]);
+  assert.deepEqual([cities190.beiping.owner, cities190.beiping.troops], ['yuanshao', 55]);
+  assert.deepEqual([cities190.changsha.owner, cities190.changsha.troops], ['sunjian', 70]);
+  assert.deepEqual([cities190.chaisang.owner, cities190.chaisang.troops], ['sunjian', 55]);
+
+  // Spot-check 195 Warlords placements
+  const cities195 = createInitialCities('warlords_195');
+  assert.deepEqual([cities195.ye.owner, cities195.ye.troops], ['yuanshao', 70]);
+  assert.deepEqual([cities195.beiping.owner, cities195.beiping.troops], ['yuanshao', 55]);
+  assert.deepEqual([cities195.xuchang.owner, cities195.xuchang.troops], ['wei', 70]);
+  assert.deepEqual([cities195.xiapi.owner, cities195.xiapi.troops], ['wei', 55]);
+  assert.deepEqual([cities195.jianye.owner, cities195.jianye.troops], ['sunce', 70]);
+  assert.deepEqual([cities195.kuaiji.owner, cities195.kuaiji.troops], ['sunce', 55]);
+});
+
+test('new playable faction passives: Dong Zhuo plunder & recruit -15%, Yuan Shao +6/city, Sun Jian 1 garrison, Sun Ce +25% atk / -15% def / 1 AP fire', () => {
+  // 1. Dong Zhuo [폭정]: atk 1.20, def 1.0, rec 0.85 (30 troops), +15 plunder on capture
+  assert.equal(getAttackMultiplier('dongzhuo'), 1.2);
+  assert.equal(getDefenseMultiplier('dongzhuo', false), 1.0);
+  assert.equal(getRecruitAmount('dongzhuo'), 30); // round(35 * 0.85) = 30
+
+  const citiesDz = createInitialCities('anti_dongzhuo');
+  citiesDz.changan.troops = 140;
+  citiesDz.luoyang.troops = 40;
+  const dzAttack = executeMarchOrTransport(citiesDz, 'changan', 'luoyang', 0.8, () => 0.5);
+  assert.ok(dzAttack?.battle?.attackerWon);
+  assert.equal(dzAttack.battle.plunderBonus, 15);
+  assert.equal(dzAttack.cities.luoyang.owner, 'dongzhuo');
+  assert.equal(dzAttack.cities.luoyang.troops, dzAttack.battle.remainingTroops + 15);
+
+  // 2. Yuan Shao [명문]: every owned city gains +6 troops at end of round
+  const citiesYs = createInitialCities('anti_dongzhuo');
+  citiesYs.xuchang.owner = 'yuanshao';
+  citiesYs.xuchang.troops = 40;
+  const ysGrowth = applyEndOfRoundGrowth(citiesYs);
+  assert.equal(ysGrowth.cities.ye.troops, 76);
+  assert.equal(ysGrowth.cities.beiping.troops, 61);
+  assert.equal(ysGrowth.cities.xuchang.troops, 46);
+  assert.equal(ysGrowth.yuanshaoBonusCities.length, 3);
+
+  // 3. Sun Jian [맹호]: atk 1.15, minimum garrison 1 instead of 5
+  assert.equal(getAttackMultiplier('sunjian'), 1.15);
+  assert.equal(getMinGarrisonTroops('sunjian'), 1);
+  assert.equal(getMinGarrisonTroops('wei'), 5);
+  assert.equal(getSendTroops(5, 0.8, 'sunjian'), 4); // leaves 1
+  assert.equal(getSendTroops(2, 0.95, 'sunjian'), 1); // leaves 1
+  assert.equal(getSendTroops(1, 0.95, 'sunjian'), 0); // cannot empty city
+  assert.equal(getSendTroops(5, 0.8, 'wei'), 0);
+
+  const citiesSj = createInitialCities('anti_dongzhuo');
+  citiesSj.changsha.troops = 5;
+  const sjTransport = executeMarchOrTransport(citiesSj, 'changsha', 'chaisang', 0.8);
+  assert.ok(sjTransport);
+  assert.equal(sjTransport.sentTroops, 4);
+  assert.equal(sjTransport.cities.changsha.troops, 1);
+  assert.equal(sjTransport.cities.chaisang.troops, 59);
+
+  // 4. Sun Ce [강습]: atk 1.25, def 0.85, fire costs 1 AP (0 AP remains Wu-exclusive)
+  assert.equal(getAttackMultiplier('sunce'), 1.25);
+  assert.equal(getDefenseMultiplier('sunce', false), 0.85);
+  assert.ok(Math.abs(getDefenseMultiplier('sunce', true) - 0.95) < 1e-6);
+  assert.equal(getFireApCost('sunce', 0), 1);
+  assert.equal(canUseFireAttack('sunce', 0, 0, 1), false);
+  assert.equal(canUseFireAttack('sunce', 1, 0, 1), true);
+});
+
+test('190 Yellow Turban ambush spawns in up to 2 vulnerable cities simultaneously with -15% atk/def and +40% recruit', () => {
+  assert.equal(getAttackMultiplier('yellow_turban'), 0.85);
+  assert.equal(getDefenseMultiplier('yellow_turban', false), 0.85);
+  assert.equal(getRecruitAmount('yellow_turban'), 49); // round(35 * 1.4) = 49
+
+  const cities = createInitialCities('anti_dongzhuo');
+  // Give Dong Zhuo 7 cities including rear cities changan & hanzhong
+  const dzCities: CityId[] = [
+    'changan',
+    'hanzhong',
+    'chengdu',
+    'luoyang',
+    'xiangyang',
+    'jiangling',
+    'xuchang',
+  ];
+  for (const id of dzCities) {
+    cities[id].owner = 'dongzhuo';
+    cities[id].troops = 80;
+  }
+  cities.changan.troops = 30; // rear, lowest
+  cities.hanzhong.troops = 40; // rear, 2nd lowest
+
+  const trigger = checkAmbushAppearance(cities, 5, false, 'dongzhuo', 'anti_dongzhuo', () => 0.1);
+  assert.equal(trigger.triggered, true);
+  assert.equal(trigger.ambushFaction, 'yellow_turban');
+  assert.equal(trigger.betrayedCityIds?.length, 2);
+  assert.deepEqual(trigger.betrayedCityIds, ['changan', 'hanzhong']);
+  assert.equal(trigger.cities.changan.owner, 'yellow_turban');
+  assert.equal(trigger.cities.hanzhong.owner, 'yellow_turban');
+
+  const avg = (30 + 40 + 80 * 5) / 7;
+  const expectedTroops = Math.round(Math.max(55, avg * 0.9));
+  assert.equal(trigger.cities.changan.troops, expectedTroops);
+  assert.equal(trigger.cities.hanzhong.troops, expectedTroops);
+  assert.equal(hasDefeatedAmbush(true, trigger.cities, 'yellow_turban'), false);
+
+  // Clearing both cities marks Yellow Turban defeated
+  trigger.cities.changan.owner = 'dongzhuo';
+  trigger.cities.hanzhong.owner = 'dongzhuo';
+  assert.equal(hasDefeatedAmbush(true, trigger.cities, 'yellow_turban'), true);
+});
+
+test('195 Yuan Shu ambush spawns in 1 rear city with +20% def and +20 main city growth every turn regardless of Luoyang', () => {
+  assert.equal(getAttackMultiplier('yuanshu'), 1.0);
+  assert.equal(getDefenseMultiplier('yuanshu', false), 1.2);
+  assert.ok(Math.abs(getDefenseMultiplier('yuanshu', true) - 1.3) < 1e-6);
+
+  const cities = createInitialCities('warlords_195');
+  const weiCities: CityId[] = ['xuchang', 'xiapi', 'hefei', 'luoyang', 'xiangyang', 'ye', 'beiping'];
+  for (const id of weiCities) {
+    cities[id].owner = 'wei';
+    cities[id].troops = 80;
+  }
+  cities.beiping.troops = 25; // rear city (only adj ye, which is wei)
+
+  const trigger = checkAmbushAppearance(cities, 6, false, 'wei', 'warlords_195', () => 0.1);
+  assert.equal(trigger.triggered, true);
+  assert.equal(trigger.ambushFaction, 'yuanshu');
+  assert.deepEqual(trigger.betrayedCityIds, ['beiping']);
+  assert.equal(trigger.cities.beiping.owner, 'yuanshu');
+  const avg = (25 + 80 * 6) / 7;
+  assert.equal(trigger.cities.beiping.troops, Math.round(Math.max(85, avg * 1.25)));
+
+  // Add a 2nd weaker Yuan Shu city — only the highest-troop city gets +20 regardless of Luoyang
+  trigger.cities.ye.owner = 'yuanshu';
+  trigger.cities.ye.troops = 40;
+  const beipingBefore = trigger.cities.beiping.troops;
+  const growth = applyEndOfRoundGrowth(trigger.cities);
+  assert.equal(growth.yuanshuBonusCityId, 'beiping');
+  assert.equal(growth.cities.beiping.troops, beipingBefore + 20);
+  assert.equal(growth.cities.ye.troops, 40);
 });
 
 

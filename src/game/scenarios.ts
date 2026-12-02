@@ -1,0 +1,114 @@
+import { FACTIONS, INITIAL_CITIES } from './data';
+import type { CityId, PlayableFactionId, ScenarioConfig, ScenarioId } from './types';
+
+export const DEFAULT_SCENARIO_ID: ScenarioId = 'three_kingdoms';
+
+export const SCENARIO_ORDER: readonly ScenarioId[] = [
+  'three_kingdoms',
+  'anti_dongzhuo',
+  'warlords_195',
+] as const;
+
+export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
+  three_kingdoms: {
+    id: 'three_kingdoms',
+    year: 208,
+    name: '208 삼국정립',
+    tabLabel: '208 삼국정립',
+    filterLabel: '삼국정립',
+    description:
+      '위·촉·오 세 군웅 중 하나의 깃발을 들고 15개 성지를 통일하세요.',
+    majorFactions: ['shu', 'wei', 'wu'],
+    defaultFaction: 'shu',
+    ambushFaction: 'lubu',
+    ambushTitle: '여포의 반란',
+    ambushStatusLabel: '여포 출몰 중',
+    ambushDefeatLabel: '여포 토벌',
+    startingCities: {
+      xuchang: { owner: 'wei', troops: 70 },
+      xiapi: { owner: 'wei', troops: 55 },
+      chengdu: { owner: 'shu', troops: 70 },
+      jiangling: { owner: 'shu', troops: 55 },
+      jianye: { owner: 'wu', troops: 70 },
+      chaisang: { owner: 'wu', troops: 55 },
+    },
+  },
+  anti_dongzhuo: {
+    id: 'anti_dongzhuo',
+    year: 190,
+    name: '190 반동탁 연합',
+    tabLabel: '190 반동탁 연합',
+    filterLabel: '반동탁',
+    description:
+      '폭군 동탁의 횡포에 맞서 원소와 손견이 궐기했다. 서북의 패권과 남방의 강호가 낙양을 두고 격돌한다.',
+    majorFactions: ['dongzhuo', 'yuanshao', 'sunjian'],
+    defaultFaction: 'dongzhuo',
+    ambushFaction: 'yellow_turban',
+    ambushTitle: '황건적의 대봉기',
+    ambushStatusLabel: '황건적 봉기 중',
+    ambushDefeatLabel: '황건적 토벌',
+    startingCities: {
+      changan: { owner: 'dongzhuo', troops: 70 },
+      hanzhong: { owner: 'dongzhuo', troops: 55 },
+      ye: { owner: 'yuanshao', troops: 70 },
+      beiping: { owner: 'yuanshao', troops: 55 },
+      changsha: { owner: 'sunjian', troops: 70 },
+      chaisang: { owner: 'sunjian', troops: 55 },
+    },
+  },
+  warlords_195: {
+    id: 'warlords_195',
+    year: 195,
+    name: '195 군웅할거',
+    tabLabel: '195 군웅할거',
+    filterLabel: '군웅할거',
+    description:
+      '하북의 원소, 중원의 조조, 강동의 소패왕 손책이 동부 전선에서 맞붙는다. 서쪽 대륙을 먼저 선점하라.',
+    majorFactions: ['yuanshao', 'wei', 'sunce'],
+    defaultFaction: 'wei',
+    ambushFaction: 'yuanshu',
+    ambushTitle: '원술의 황제 참칭',
+    ambushStatusLabel: '원술 참칭 중',
+    ambushDefeatLabel: '원술 토벌',
+    startingCities: {
+      ye: { owner: 'yuanshao', troops: 70 },
+      beiping: { owner: 'yuanshao', troops: 55 },
+      xuchang: { owner: 'wei', troops: 70 },
+      xiapi: { owner: 'wei', troops: 55 },
+      jianye: { owner: 'sunce', troops: 70 },
+      kuaiji: { owner: 'sunce', troops: 55 },
+    },
+  },
+};
+
+export function isScenarioId(value: unknown): value is ScenarioId {
+  return value === 'three_kingdoms' || value === 'anti_dongzhuo' || value === 'warlords_195';
+}
+
+export function normalizeScenarioId(value: unknown): ScenarioId {
+  return isScenarioId(value) ? value : DEFAULT_SCENARIO_ID;
+}
+
+export function getScenarioConfig(scenarioId: ScenarioId = DEFAULT_SCENARIO_ID): ScenarioConfig {
+  return SCENARIOS[scenarioId] ?? SCENARIOS[DEFAULT_SCENARIO_ID];
+}
+
+export function getScenarioFactionStartSummary(
+  scenarioId: ScenarioId,
+  factionId: PlayableFactionId
+): string {
+  const scenario = getScenarioConfig(scenarioId);
+  const cityNameById = new Map<CityId, string>(INITIAL_CITIES.map((c) => [c.id, c.name]));
+  const entries = (Object.entries(scenario.startingCities) as Array<
+    [CityId, { owner: PlayableFactionId; troops: number }]
+  >)
+    .filter(([, cfg]) => cfg.owner === factionId)
+    .sort((a, b) => b[1].troops - a[1].troops);
+
+  if (entries.length === 0) {
+    return FACTIONS[factionId].startSummary ?? '';
+  }
+  return entries
+    .map(([cityId, cfg]) => `${cityNameById.get(cityId) ?? cityId}(${cfg.troops})`)
+    .join(' · ');
+}

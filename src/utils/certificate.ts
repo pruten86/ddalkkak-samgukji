@@ -1,10 +1,17 @@
 import { FACTIONS, VICTORY_RANK_STYLES } from '../game/data';
-import type { PlayableFactionId, VictoryRank } from '../game/types';
+import {
+  PORTRAIT_CROPS,
+  PORTRAIT_SEALS,
+  PORTRAIT_SHEET_URL,
+} from '../game/portraits';
+import { getScenarioConfig, normalizeScenarioId } from '../game/scenarios';
+import type { PlayableFactionId, ScenarioId, VictoryRank } from '../game/types';
 
 export const SHARE_URL = 'https://dalkak3k.vercel.app';
 export const SHARE_WATERMARK = 'dalkak3k.vercel.app';
 
 export interface CertificateData {
+  scenarioId?: ScenarioId;
   nickname: string;
   factionId: PlayableFactionId;
   rank: VictoryRank;
@@ -37,19 +44,20 @@ export function getCertificateFilename(rawNickname: string): string {
 
 export function formatShareText(data: CertificateData): string {
   const displayName = resolveDisplayNickname(data.nickname);
+  const scenario = getScenarioConfig(normalizeScenarioId(data.scenarioId));
   const faction = FACTIONS[data.factionId];
-  const lubuText = data.lubuDefeated
+  const ambushText = data.lubuDefeated
     ? '토벌 완료 (+1,500점)'
     : data.lubuSpawned
       ? '미토벌'
       : '미출현';
 
   return [
-    '[딸깍 삼국지 — 5분만에 천하통일]',
+    `[딸깍 삼국지 — 5분만에 천하통일 · ${scenario.name}]`,
     `${displayName} 군주 (${faction.shortName} · ${faction.ruler}) 천하통일 달성!`,
     `등급: ${data.rank} (${data.rankTitle}) | 최종 점수: ${data.totalScore.toLocaleString('ko-KR')}점`,
     `소요 턴: ${data.turns}턴 | 전투 승리: ${data.battlesWon}/${data.battlesFought} | 최종 병력: ${data.totalTroops.toLocaleString('ko-KR')}명`,
-    `여포 토벌: ${lubuText}`,
+    `${scenario.ambushDefeatLabel}: ${ambushText}`,
     `도전하기: ${SHARE_URL}`,
   ].join('\n');
 }
@@ -72,7 +80,45 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-export function generateCertificateCanvas(data: CertificateData): HTMLCanvasElement {
+let cachedPortraitSheetImg: HTMLImageElement | null = null;
+let portraitSheetLoadPromise: Promise<HTMLImageElement | null> | null = null;
+
+/**
+ * Preloads `/portraits-sheet.png` once in browser environments so Canvas certificate
+ * generation renders crisp circular portraits with zero flicker.
+ */
+export function preloadPortraitSheet(): Promise<HTMLImageElement | null> {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (cachedPortraitSheetImg && cachedPortraitSheetImg.complete && cachedPortraitSheetImg.naturalWidth > 0) {
+    return Promise.resolve(cachedPortraitSheetImg);
+  }
+  if (portraitSheetLoadPromise) {
+    return portraitSheetLoadPromise;
+  }
+
+  portraitSheetLoadPromise = new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      cachedPortraitSheetImg = img;
+      resolve(img);
+    };
+    img.onerror = () => {
+      portraitSheetLoadPromise = null;
+      resolve(null);
+    };
+    img.src = PORTRAIT_SHEET_URL;
+  });
+
+  return portraitSheetLoadPromise;
+}
+
+export function generateCertificateCanvas(
+  data: CertificateData,
+  portraitImg?: HTMLImageElement | null
+): HTMLCanvasElement {
   const width = 1080;
   const height = 1260;
   const canvas = document.createElement('canvas');
@@ -85,7 +131,9 @@ export function generateCertificateCanvas(data: CertificateData): HTMLCanvasElem
   }
 
   const displayName = resolveDisplayNickname(data.nickname);
+  const scenario = getScenarioConfig(normalizeScenarioId(data.scenarioId));
   const faction = FACTIONS[data.factionId];
+  const ambushFaction = FACTIONS[scenario.ambushFaction];
   const serifFont = "'Noto Serif KR', 'Batang', Georgia, serif";
   const sansFont = "'IBM Plex Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif";
 
@@ -190,7 +238,7 @@ export function generateCertificateCanvas(data: CertificateData): HTMLCanvasElem
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#7a5221';
   ctx.font = `700 24px ${sansFont}`;
-  ctx.fillText('천하통일 인증서', sealX + 108, sealY + 26);
+  ctx.fillText(`천하통일 인증서 · ${scenario.name}`, sealX + 108, sealY + 26);
 
   ctx.fillStyle = '#1f1a14';
   ctx.font = `900 44px ${serifFont}`;
@@ -244,7 +292,7 @@ export function generateCertificateCanvas(data: CertificateData): HTMLCanvasElem
   ctx.lineTo(width - 96, 232);
   ctx.stroke();
 
-  // 4. Lord Nickname & Faction Plaque
+  // 4. Lord Portrait, Nickname & Faction Plaque
   const heroY = 266;
   drawRoundedRect(ctx, 96, heroY, width - 192, 184, 14);
   ctx.fillStyle = 'rgba(251, 246, 234, 0.92)';
@@ -254,23 +302,82 @@ export function generateCertificateCanvas(data: CertificateData): HTMLCanvasElem
   ctx.stroke();
 
   // Faction color ribbon pill on left side of hero block
-  drawRoundedRect(ctx, 124, heroY + 28, 14, 128, 7);
+  drawRoundedRect(ctx, 118, heroY + 28, 12, 128, 6);
   ctx.fillStyle = faction.color;
   ctx.fill();
 
+  // Circular Lord Portrait (from unified 10-character portrait sheet, with Hanja seal fallback)
+  const avatarCx = 204;
+  const avatarCy = heroY + 92;
+  const avatarR = 58;
+  const crop = PORTRAIT_CROPS[data.factionId];
+  const seal = PORTRAIT_SEALS[data.factionId];
+  const sheetImage = portraitImg ?? cachedPortraitSheetImg;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(avatarCx, avatarCy, avatarR, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
+
+  if (sheetImage && sheetImage.complete && sheetImage.naturalWidth > 0) {
+    ctx.fillStyle = crop.backdropColor;
+    ctx.fillRect(avatarCx - avatarR, avatarCy - avatarR, avatarR * 2, avatarR * 2);
+    const sx = crop.cx - crop.cropSize / 2;
+    const sy = crop.cy - crop.cropSize / 2;
+    ctx.drawImage(
+      sheetImage,
+      sx,
+      sy,
+      crop.cropSize,
+      crop.cropSize,
+      avatarCx - avatarR,
+      avatarCy - avatarR,
+      avatarR * 2,
+      avatarR * 2
+    );
+  } else {
+    const sealGrad = ctx.createRadialGradient(
+      avatarCx - avatarR * 0.35,
+      avatarCy - avatarR * 0.35,
+      8,
+      avatarCx,
+      avatarCy,
+      avatarR
+    );
+    sealGrad.addColorStop(0, seal.bgColor);
+    sealGrad.addColorStop(1, seal.darkColor);
+    ctx.fillStyle = sealGrad;
+    ctx.fillRect(avatarCx - avatarR, avatarCy - avatarR, avatarR * 2, avatarR * 2);
+    ctx.fillStyle = seal.glyphColor;
+    ctx.font = `900 56px ${serifFont}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(seal.hanja, avatarCx, avatarCy + 3);
+  }
+  ctx.restore();
+
+  // Crisp faction-colored portrait ring
+  ctx.beginPath();
+  ctx.arc(avatarCx, avatarCy, avatarR, 0, Math.PI * 2);
+  ctx.strokeStyle = faction.color;
+  ctx.lineWidth = 4.5;
+  ctx.stroke();
+
+  const textStartX = 286;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = faction.darkColor;
   ctx.font = `700 26px ${sansFont}`;
-  ctx.fillText(`${faction.shortName} · ${faction.ruler} 세력`, 162, heroY + 64);
+  ctx.fillText(`${scenario.name} · ${faction.name}`, textStartX, heroY + 64);
 
   ctx.fillStyle = '#1f1a14';
-  ctx.font = `900 56px ${serifFont}`;
-  ctx.fillText(displayName, 162, heroY + 128);
+  ctx.font = `900 54px ${serifFont}`;
+  ctx.fillText(displayName, textStartX, heroY + 128);
 
   ctx.fillStyle = '#6c5a42';
   ctx.font = `600 22px ${sansFont}`;
-  ctx.fillText(`칭호: ${data.rankTitle}`, 162, heroY + 164);
+  ctx.fillText(`칭호: ${data.rankTitle}`, textStartX, heroY + 164);
 
   // 5. Final Achievement Score Banner
   const scoreY = 482;
@@ -293,7 +400,7 @@ export function generateCertificateCanvas(data: CertificateData): HTMLCanvasElem
   ctx.fillStyle = '#6a542d';
   ctx.font = `600 21px ${sansFont}`;
   ctx.fillText(
-    `기본 ${data.baseScore.toLocaleString('ko-KR')}  +  여포 토벌 ${data.lubuBonus.toLocaleString('ko-KR')}  +  잔여 병력 ${data.troopBonus.toLocaleString('ko-KR')}`,
+    `기본 ${data.baseScore.toLocaleString('ko-KR')}  +  ${scenario.ambushDefeatLabel} ${data.lubuBonus.toLocaleString('ko-KR')}  +  잔여 병력 ${data.troopBonus.toLocaleString('ko-KR')}`,
     width / 2,
     scoreY + 154
   );
@@ -324,10 +431,10 @@ export function generateCertificateCanvas(data: CertificateData): HTMLCanvasElem
       value: `${data.totalTroops.toLocaleString('ko-KR')}명`,
     },
     {
-      label: '여포 토벌',
+      label: scenario.ambushDefeatLabel,
       value: data.lubuDefeated ? '토벌 완료 (+1,500)' : data.lubuSpawned ? '미토벌' : '미출현',
-      accent: data.lubuDefeated ? '#581c5c' : '#5e503f',
-      highlightBg: data.lubuDefeated ? '#f1e4f2' : undefined,
+      accent: data.lubuDefeated ? ambushFaction.darkColor : '#5e503f',
+      highlightBg: data.lubuDefeated ? ambushFaction.softBg : undefined,
     },
   ];
 
@@ -340,7 +447,7 @@ export function generateCertificateCanvas(data: CertificateData): HTMLCanvasElem
     drawRoundedRect(ctx, x, y, cardW, cardH, 12);
     ctx.fillStyle = card.highlightBg ?? 'rgba(247, 239, 221, 0.94)';
     ctx.fill();
-    ctx.strokeStyle = data.lubuDefeated && idx === 3 ? '#8d5391' : '#d1be9a';
+    ctx.strokeStyle = data.lubuDefeated && idx === 3 ? ambushFaction.color : '#d1be9a';
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -435,8 +542,9 @@ function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
-export function generateCertificateBlob(data: CertificateData): Promise<Blob> {
-  const canvas = generateCertificateCanvas(data);
+export async function generateCertificateBlob(data: CertificateData): Promise<Blob> {
+  const portraitImg = await preloadPortraitSheet();
+  const canvas = generateCertificateCanvas(data, portraitImg);
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) {
@@ -537,7 +645,6 @@ export async function shareCertificateRecord(
   const title = '딸깍 삼국지 — 5분만에 천하통일';
 
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-    // Step 1: Attempt PNG file share ONLY if navigator.canShare({ files: [pngFile] }) explicitly confirms support
     if (typeof navigator.canShare === 'function') {
       try {
         const filename = getCertificateFilename(data.nickname);
@@ -556,11 +663,9 @@ export async function shareCertificateRecord(
         if (isAbortError(fileErr)) {
           return 'cancelled';
         }
-        // Gracefully fall through to text share if file sharing fails in WebView
       }
     }
 
-    // Step 2: Text-only Web Share fallback
     try {
       await navigator.share({
         title,
@@ -572,11 +677,9 @@ export async function shareCertificateRecord(
       if (isAbortError(err)) {
         return 'cancelled';
       }
-      // Fall back to clipboard copy on unsupported / restricted environments
     }
   }
 
-  // Step 3: Clipboard fallback
   await copyTextToClipboard(shareText);
   return 'copied';
 }

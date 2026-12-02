@@ -1,8 +1,11 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { PlayableFactionId, VictoryRank } from '../game/types';
+import { ALL_PLAYABLE_FACTIONS } from '../game/data';
+import { DEFAULT_SCENARIO_ID, normalizeScenarioId } from '../game/scenarios';
+import type { PlayableFactionId, ScenarioId, VictoryRank } from '../game/types';
 
 export interface HallOfFameEntry {
   id: string;
+  scenario_id: ScenarioId;
   nickname: string;
   faction: PlayableFactionId;
   rank: VictoryRank;
@@ -13,6 +16,7 @@ export interface HallOfFameEntry {
 }
 
 export interface NewHallOfFameRecord {
+  scenario_id?: ScenarioId;
   nickname: string;
   faction: PlayableFactionId;
   rank: VictoryRank;
@@ -23,8 +27,10 @@ export interface NewHallOfFameRecord {
 
 const LOCAL_STORAGE_KEY = 'ttalkkak_samgukji_hall_of_fame_v1';
 const MAX_HALL_OF_FAME_ROWS = 50;
+const SUPABASE_FETCH_LIMIT = 200;
 
 const VALID_VICTORY_RANKS = new Set<VictoryRank>(['SS', 'S', 'A', 'B', 'C', 'D', 'E']);
+const VALID_PLAYABLE_FACTIONS = new Set<PlayableFactionId>(ALL_PLAYABLE_FACTIONS);
 
 /**
  * Formats an ISO / UTC timestamp into Korea Standard Time (Asia/Seoul) date only:
@@ -139,7 +145,7 @@ function readLocalEntries(): HallOfFameEntry[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed as HallOfFameEntry[];
+    return (parsed as Record<string, unknown>[]).map(normalizeHallOfFameRow);
   } catch {
     return [];
   }
@@ -159,6 +165,14 @@ export function normalizeHallOfFameRow(raw: Record<string, unknown>): HallOfFame
     .trim()
     .toUpperCase() as VictoryRank;
   const rankVal: VictoryRank = VALID_VICTORY_RANKS.has(rawRankCandidate) ? rawRankCandidate : 'C';
+
+  const rawFaction = String(raw.faction ?? 'shu').trim() as PlayableFactionId;
+  const factionVal: PlayableFactionId = VALID_PLAYABLE_FACTIONS.has(rawFaction)
+    ? rawFaction
+    : 'shu';
+
+  const scenarioVal = normalizeScenarioId(raw.scenario_id ?? raw.scenario);
+
   const createdAt =
     typeof raw.created_at === 'string' && raw.created_at.trim().length > 0
       ? raw.created_at.trim()
@@ -166,8 +180,9 @@ export function normalizeHallOfFameRow(raw: Record<string, unknown>): HallOfFame
 
   return {
     id: String(raw.id ?? ''),
+    scenario_id: scenarioVal,
     nickname: String(raw.nickname ?? ''),
-    faction: (raw.faction as PlayableFactionId) ?? 'shu',
+    faction: factionVal,
     rank: rankVal,
     turns: Number(raw.turns ?? 0),
     lubu_defeated: Boolean(raw.lubu_defeated),
@@ -176,11 +191,30 @@ export function normalizeHallOfFameRow(raw: Record<string, unknown>): HallOfFame
   };
 }
 
+const HALL_OF_FAME_SELECT_WITH_SCENARIO =
+  'id, scenario_id, nickname, faction, rank_grade, turns, lubu_defeated, score, created_at';
 const HALL_OF_FAME_SELECT_WITH_RANK_GRADE =
   'id, nickname, faction, rank_grade, turns, lubu_defeated, score, created_at';
 
+// Cached schema probe so legacy tables without `scenario_id` do not repeat 400 requests on filter switches
+let scenarioColumnAvailable: boolean | null = null;
+
+function applyHallOfFameFilters(
+  entries: HallOfFameEntry[],
+  factionFilter: 'all' | PlayableFactionId,
+  scenarioFilter: 'all' | ScenarioId
+): HallOfFameEntry[] {
+  const filtered = entries.filter((item) => {
+    if (scenarioFilter !== 'all' && item.scenario_id !== scenarioFilter) return false;
+    if (factionFilter !== 'all' && item.faction !== factionFilter) return false;
+    return true;
+  });
+  return sortHallOfFameEntries(filtered);
+}
+
 export async function fetchHallOfFame(
-  factionFilter: 'all' | PlayableFactionId = 'all'
+  factionFilter: 'all' | PlayableFactionId = 'all',
+  scenarioFilter: 'all' | ScenarioId = 'all'
 ): Promise<{ entries: HallOfFameEntry[]; source: 'supabase' | 'local'; error?: string }> {
   if (supabase) {
     try {
@@ -191,22 +225,33 @@ export async function fetchHallOfFame(
           .order('score', { ascending: false })
           .order('turns', { ascending: true })
           .order('created_at', { ascending: true })
-          .limit(MAX_HALL_OF_FAME_ROWS);
+          .limit(scenarioFilter === 'all' ? MAX_HALL_OF_FAME_ROWS : SUPABASE_FETCH_LIMIT);
         if (factionFilter !== 'all') {
           q = q.eq('faction', factionFilter);
         }
         return q;
       };
 
-      let { data, error } = await buildQuery(HALL_OF_FAME_SELECT_WITH_RANK_GRADE);
+      const initialSelect =
+        scenarioColumnAvailable === false
+          ? HALL_OF_FAME_SELECT_WITH_RANK_GRADE
+          : HALL_OF_FAME_SELECT_WITH_SCENARIO;
+
+      let { data, error } = await buildQuery(initialSelect);
+      if (error && scenarioColumnAvailable !== false && /scenario_id|column/i.test(error.message)) {
+        scenarioColumnAvailable = false;
+        ({ data, error } = await buildQuery(HALL_OF_FAME_SELECT_WITH_RANK_GRADE));
+      } else if (!error && scenarioColumnAvailable === null) {
+        scenarioColumnAvailable = true;
+      }
+
       if (error && /rank_grade|column/i.test(error.message)) {
-        // Fallback for schemas using `rank` or `grade` column names (still includes `created_at`)
         ({ data, error } = await buildQuery('*'));
       }
 
       if (error) {
         return {
-          entries: filterAndSortLocal(factionFilter),
+          entries: filterAndSortLocal(factionFilter, scenarioFilter),
           source: 'local',
           error: error.message,
         };
@@ -215,12 +260,12 @@ export async function fetchHallOfFame(
         normalizeHallOfFameRow
       );
       return {
-        entries: sortHallOfFameEntries(normalized),
+        entries: applyHallOfFameFilters(normalized, factionFilter, scenarioFilter),
         source: 'supabase',
       };
     } catch (err) {
       return {
-        entries: filterAndSortLocal(factionFilter),
+        entries: filterAndSortLocal(factionFilter, scenarioFilter),
         source: 'local',
         error: err instanceof Error ? err.message : '랭킹을 불러오지 못했습니다.',
       };
@@ -228,16 +273,17 @@ export async function fetchHallOfFame(
   }
 
   return {
-    entries: filterAndSortLocal(factionFilter),
+    entries: filterAndSortLocal(factionFilter, scenarioFilter),
     source: 'local',
   };
 }
 
-function filterAndSortLocal(factionFilter: 'all' | PlayableFactionId): HallOfFameEntry[] {
+function filterAndSortLocal(
+  factionFilter: 'all' | PlayableFactionId,
+  scenarioFilter: 'all' | ScenarioId = 'all'
+): HallOfFameEntry[] {
   const all = readLocalEntries();
-  const filtered =
-    factionFilter === 'all' ? all : all.filter((item) => item.faction === factionFilter);
-  return sortHallOfFameEntries(filtered);
+  return applyHallOfFameFilters(all, factionFilter, scenarioFilter);
 }
 
 export async function submitHallOfFameEntry(
@@ -248,22 +294,47 @@ export async function submitHallOfFameEntry(
     throw new Error('닉네임은 1자 이상 12자 이하로 입력해 주세요.');
   }
 
-  const sanitized: NewHallOfFameRecord = {
-    ...record,
+  const scenarioId: ScenarioId = normalizeScenarioId(record.scenario_id ?? DEFAULT_SCENARIO_ID);
+  const sanitized: Omit<HallOfFameEntry, 'id' | 'created_at'> = {
+    scenario_id: scenarioId,
     nickname: cleanNickname,
+    faction: record.faction,
+    rank: record.rank,
+    turns: record.turns,
+    lubu_defeated: record.lubu_defeated,
+    score: record.score,
   };
 
   if (supabase) {
     try {
-      const { rank, ...rest } = sanitized;
-      const attempts: Array<{ payload: Record<string, unknown>; rankCol: string }> = [
-        { payload: { ...rest, rank_grade: rank }, rankCol: 'rank_grade' },
-        { payload: { ...rest, rank }, rankCol: 'rank' },
-        { payload: { ...rest, grade: rank }, rankCol: 'grade' },
+      const { rank, scenario_id, ...rest } = sanitized;
+      const withScenarioAttempts: Array<{
+        payload: Record<string, unknown>;
+        rankCol: string;
+        includeScenarioCol: boolean;
+      }> = [
+        { payload: { ...rest, scenario_id, rank_grade: rank }, rankCol: 'rank_grade', includeScenarioCol: true },
+        { payload: { ...rest, scenario_id, rank }, rankCol: 'rank', includeScenarioCol: true },
+        { payload: { ...rest, scenario_id, grade: rank }, rankCol: 'grade', includeScenarioCol: true },
       ];
+      const legacyAttempts: Array<{
+        payload: Record<string, unknown>;
+        rankCol: string;
+        includeScenarioCol: boolean;
+      }> = [
+        { payload: { ...rest, rank_grade: rank }, rankCol: 'rank_grade', includeScenarioCol: false },
+        { payload: { ...rest, rank }, rankCol: 'rank', includeScenarioCol: false },
+        { payload: { ...rest, grade: rank }, rankCol: 'grade', includeScenarioCol: false },
+      ];
+      const attempts =
+        scenarioColumnAvailable === false
+          ? legacyAttempts
+          : [...withScenarioAttempts, ...legacyAttempts];
 
-      for (const { payload, rankCol } of attempts) {
-        const selectCols = `id, nickname, faction, ${rankCol}, turns, lubu_defeated, score, created_at`;
+      for (const { payload, rankCol, includeScenarioCol } of attempts) {
+        const selectCols = includeScenarioCol
+          ? `id, scenario_id, nickname, faction, ${rankCol}, turns, lubu_defeated, score, created_at`
+          : `id, nickname, faction, ${rankCol}, turns, lubu_defeated, score, created_at`;
         const { data, error } = await supabase
           .from('hall_of_fame')
           .insert([payload])
@@ -271,17 +342,25 @@ export async function submitHallOfFameEntry(
           .single();
 
         if (!error && data) {
+          if (includeScenarioCol) {
+            scenarioColumnAvailable = true;
+          }
           const normalized = normalizeHallOfFameRow(data as unknown as Record<string, unknown>);
           return {
             entry: {
               ...normalized,
+              scenario_id: scenarioId,
               created_at: normalized.created_at ?? new Date().toISOString(),
             },
             source: 'supabase',
           };
         }
 
-        if (!error || !/rank_grade|rank|grade|column/i.test(error.message)) {
+        if (error && includeScenarioCol && /scenario_id/i.test(error.message)) {
+          scenarioColumnAvailable = false;
+        }
+
+        if (!error || !/scenario_id|rank_grade|rank|grade|column/i.test(error.message)) {
           break;
         }
       }

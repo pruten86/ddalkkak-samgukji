@@ -1,7 +1,9 @@
 import { FACTIONS } from '../game/data';
-import type { CityState, FactionId, PlayableFactionId } from '../game/types';
+import { getScenarioConfig } from '../game/scenarios';
+import type { CityState, FactionId, PlayableFactionId, ScenarioId } from '../game/types';
 
 interface LegendBarProps {
+  scenarioId: ScenarioId;
   counts: Record<FactionId, number>;
   luoyang: CityState;
   lubuSpawned: boolean;
@@ -9,14 +11,19 @@ interface LegendBarProps {
 }
 
 export function LegendBar({
+  scenarioId,
   counts,
   luoyang,
   lubuSpawned,
   playerFaction,
 }: LegendBarProps) {
+  const scenario = getScenarioConfig(scenarioId);
+  const majorOrder: FactionId[] =
+    scenarioId === 'three_kingdoms' ? ['wei', 'shu', 'wu'] : [...scenario.majorFactions];
+
   const legendFactions: FactionId[] = lubuSpawned
-    ? ['wei', 'shu', 'wu', 'neutral', 'lubu']
-    : ['wei', 'shu', 'wu', 'neutral'];
+    ? [...majorOrder, 'neutral', scenario.ambushFaction]
+    : [...majorOrder, 'neutral'];
 
   const luoyangOwnerName = FACTIONS[luoyang.owner].shortName;
 
@@ -31,7 +38,7 @@ export function LegendBar({
           {legendFactions.map((fid) => {
             const f = FACTIONS[fid];
             const isPlayer = fid === playerFaction;
-            const isLuBu = fid === 'lubu';
+            const isAmbush = fid === scenario.ambushFaction;
             return (
               <div
                 key={fid}
@@ -39,14 +46,23 @@ export function LegendBar({
                 className="flex items-center gap-1.5 text-xs sm:text-sm"
               >
                 <span
-                  className="inline-block h-3 w-3 shrink-0 rounded-[3px] border border-black/25"
-                  style={{ backgroundColor: f.color }}
+                  className="inline-block h-3 w-3 shrink-0 rounded-[3px] border"
+                  style={{
+                    backgroundColor: f.color,
+                    borderColor: fid === 'yellow_turban' ? '#8a5a00' : 'rgba(0, 0, 0, 0.25)',
+                  }}
                   aria-hidden="true"
                 />
                 <span
-                  className={`font-semibold whitespace-nowrap ${
-                    isLuBu ? 'text-[#581c5c]' : 'text-[#231f1a]'
-                  }`}
+                  className="font-semibold whitespace-nowrap"
+                  style={{
+                    color:
+                      fid === 'yellow_turban'
+                        ? '#2c1b00'
+                        : isAmbush
+                          ? f.darkColor
+                          : '#231f1a',
+                  }}
                 >
                   {f.shortName}
                   {isPlayer ? '(나)' : ''}

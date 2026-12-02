@@ -1,4 +1,4 @@
-import type { FactionId, PlayableFactionId } from './types';
+import type { AmbushFactionId, FactionId, PlayableFactionId } from './types';
 
 export type PortraitEmotion =
   | 'idle'
@@ -20,10 +20,23 @@ export type LordReactionTrigger =
   | 'lubu_spawn'
   | 'lubu_defeated';
 
+export type SpritePortraitFactionId = Exclude<FactionId, 'neutral'>;
+export type SealPortraitFactionId = SpritePortraitFactionId;
+
+export const PORTRAIT_SHEET_URL = '/portraits-sheet.png';
+export const PORTRAIT_SHEET_WIDTH = 3168;
+export const PORTRAIT_SHEET_HEIGHT = 1344;
+
 export interface PortraitCropConfig {
   /** Source artwork path inside /public */
   imageUrl: string;
-  /** CSS background-position (% X, % Y) — adjust here to fine-tune face centering */
+  /** Exact source center X in natural pixels (0..PORTRAIT_SHEET_WIDTH) */
+  cx: number;
+  /** Exact source center Y in natural pixels (0..PORTRAIT_SHEET_HEIGHT) */
+  cy: number;
+  /** Square crop diameter in natural pixels mapped 1:1 to the circular avatar */
+  cropSize: number;
+  /** CSS background-position (% X, % Y) derived from cx/cy/cropSize */
   bgPosition: string;
   /** CSS background-size (width % relative to circular portrait container) */
   bgSize: string;
@@ -35,44 +48,240 @@ export interface PortraitCropConfig {
   rulerName: string;
 }
 
+export interface PortraitSealConfig {
+  /** Traditional Hanja character stamped inside the circular seal (fallback) */
+  hanja: string;
+  /** Primary seal background color */
+  bgColor: string;
+  /** Deeper outer vignette tone for carved seal depth */
+  darkColor: string;
+  /** Outer ring accent color */
+  ringColor: string;
+  /** Ink/gold glyph color */
+  glyphColor: string;
+  /** Subtle inner seal stroke color */
+  innerBorderColor: string;
+  /** Ruler display name for accessibility & labels */
+  rulerName: string;
+}
+
+function createSheetCrop(params: {
+  cx: number;
+  cy: number;
+  cropSize: number;
+  ringColor: string;
+  backdropColor: string;
+  rulerName: string;
+}): PortraitCropConfig {
+  const { cx, cy, cropSize, ringColor, backdropColor, rulerName } = params;
+  const posX = ((cx - cropSize / 2) / (PORTRAIT_SHEET_WIDTH - cropSize)) * 100;
+  const posY = ((cy - cropSize / 2) / (PORTRAIT_SHEET_HEIGHT - cropSize)) * 100;
+  const sizeX = (PORTRAIT_SHEET_WIDTH / cropSize) * 100;
+
+  return {
+    imageUrl: PORTRAIT_SHEET_URL,
+    cx,
+    cy,
+    cropSize,
+    bgPosition: `${posX.toFixed(2)}% ${posY.toFixed(2)}%`,
+    bgSize: `${sizeX.toFixed(1)}% auto`,
+    ringColor,
+    backdropColor,
+    rulerName,
+  };
+}
+
 /**
- * Centralized crop coordinates for public/title-pc.png (2752 x 1536).
- * Tweak `bgPosition` and `bgSize` here to fine-tune any portrait framing.
+ * Unified 5x2 portrait sheet crop coordinates for public/portraits-sheet.png (3168 x 1344).
+ * Row 1 (top, L->R): wei, shu, wu, lubu, dongzhuo
+ * Row 2 (bottom, L->R): yuanshao, sunjian, sunce, yuanshu, yellow_turban
  */
-export const PORTRAIT_CROPS: Record<Exclude<FactionId, 'neutral'>, PortraitCropConfig> = {
-  wei: {
-    imageUrl: '/title-pc.png',
-    bgPosition: '11.2% 7.4%',
-    bgSize: '640% auto',
+export const PORTRAIT_CROPS: Record<SpritePortraitFactionId, PortraitCropConfig> = {
+  wei: createSheetCrop({
+    cx: 378,
+    cy: 295,
+    cropSize: 450,
     ringColor: '#255a8a',
-    backdropColor: '#d9e3ec',
+    backdropColor: '#f3e5c8',
+    rulerName: '조조',
+  }),
+  shu: createSheetCrop({
+    cx: 968,
+    cy: 292,
+    cropSize: 440,
+    ringColor: '#2e7d4f',
+    backdropColor: '#f3e5c8',
+    rulerName: '유비',
+  }),
+  wu: createSheetCrop({
+    cx: 1580,
+    cy: 298,
+    cropSize: 450,
+    ringColor: '#b5382a',
+    backdropColor: '#f3e5c8',
+    rulerName: '손권',
+  }),
+  lubu: createSheetCrop({
+    cx: 2188,
+    cy: 310,
+    cropSize: 510,
+    ringColor: '#581c5c',
+    backdropColor: '#f3e5c8',
+    rulerName: '여포',
+  }),
+  dongzhuo: createSheetCrop({
+    cx: 2806,
+    cy: 330,
+    cropSize: 460,
+    ringColor: '#4a192c',
+    backdropColor: '#f3e5c8',
+    rulerName: '동탁',
+  }),
+  yuanshao: createSheetCrop({
+    cx: 376,
+    cy: 940,
+    cropSize: 475,
+    ringColor: '#137a63',
+    backdropColor: '#f3e5c8',
+    rulerName: '원소',
+  }),
+  sunjian: createSheetCrop({
+    cx: 988,
+    cy: 948,
+    cropSize: 480,
+    ringColor: '#c84b31',
+    backdropColor: '#f3e5c8',
+    rulerName: '손견',
+  }),
+  sunce: createSheetCrop({
+    cx: 1605,
+    cy: 955,
+    cropSize: 485,
+    ringColor: '#d94826',
+    backdropColor: '#f3e5c8',
+    rulerName: '손책',
+  }),
+  yuanshu: createSheetCrop({
+    cx: 2198,
+    cy: 945,
+    cropSize: 505,
+    ringColor: '#7e2260',
+    backdropColor: '#f3e5c8',
+    rulerName: '원술',
+  }),
+  yellow_turban: createSheetCrop({
+    cx: 2826,
+    cy: 965,
+    cropSize: 445,
+    ringColor: '#8a5a00',
+    backdropColor: '#f3e5c8',
+    rulerName: '장각',
+  }),
+};
+
+/**
+ * Antique Hanja seal-stamp fallback portraits used only if public/portraits-sheet.png fails to load.
+ */
+export const PORTRAIT_SEALS: Record<SealPortraitFactionId, PortraitSealConfig> = {
+  wei: {
+    hanja: '魏',
+    bgColor: '#2d6aa1',
+    darkColor: '#193e61',
+    ringColor: '#255a8a',
+    glyphColor: '#f2f7fc',
+    innerBorderColor: 'rgba(235, 244, 255, 0.55)',
     rulerName: '조조',
   },
   shu: {
-    imageUrl: '/title-pc.png',
-    bgPosition: '12.9% 70.6%',
-    bgSize: '560% auto',
+    hanja: '蜀',
+    bgColor: '#36915c',
+    darkColor: '#1f5737',
     ringColor: '#2e7d4f',
-    backdropColor: '#dbe9df',
+    glyphColor: '#f3fbf6',
+    innerBorderColor: 'rgba(232, 252, 240, 0.55)',
     rulerName: '유비',
   },
   wu: {
-    imageUrl: '/title-pc.png',
-    bgPosition: '92.8% 71.8%',
-    bgSize: '550% auto',
+    hanja: '吳',
+    bgColor: '#c74334',
+    darkColor: '#81251b',
     ringColor: '#b5382a',
-    backdropColor: '#f1dfd9',
+    glyphColor: '#fff5f2',
+    innerBorderColor: 'rgba(255, 234, 228, 0.58)',
     rulerName: '손권',
   },
   lubu: {
-    imageUrl: '/title-pc.png',
-    bgPosition: '94.2% 15.2%',
-    bgSize: '680% auto',
+    hanja: '呂',
+    bgColor: '#6f2475',
+    darkColor: '#3a113d',
     ringColor: '#581c5c',
-    backdropColor: '#e8daeb',
+    glyphColor: '#fae8ff',
+    innerBorderColor: 'rgba(244, 214, 252, 0.58)',
     rulerName: '여포',
   },
+  dongzhuo: {
+    hanja: '董',
+    bgColor: '#5e2139',
+    darkColor: '#310d1b',
+    ringColor: '#4a192c',
+    glyphColor: '#f8e6cb',
+    innerBorderColor: 'rgba(248, 224, 186, 0.55)',
+    rulerName: '동탁',
+  },
+  yuanshao: {
+    hanja: '袁',
+    bgColor: '#199478',
+    darkColor: '#0c5242',
+    ringColor: '#137a63',
+    glyphColor: '#ecfdf8',
+    innerBorderColor: 'rgba(218, 252, 243, 0.58)',
+    rulerName: '원소',
+  },
+  sunjian: {
+    hanja: '堅',
+    bgColor: '#d4563a',
+    darkColor: '#862d1a',
+    ringColor: '#c84b31',
+    glyphColor: '#fff5e6',
+    innerBorderColor: 'rgba(255, 236, 214, 0.58)',
+    rulerName: '손견',
+  },
+  sunce: {
+    hanja: '策',
+    bgColor: '#e25330',
+    darkColor: '#912911',
+    ringColor: '#d94826',
+    glyphColor: '#fff6e8',
+    innerBorderColor: 'rgba(255, 236, 212, 0.62)',
+    rulerName: '손책',
+  },
+  yellow_turban: {
+    hanja: '黃',
+    bgColor: '#e0a400',
+    darkColor: '#a67400',
+    ringColor: '#8a5a00',
+    glyphColor: '#2c1b00',
+    innerBorderColor: 'rgba(44, 27, 0, 0.42)',
+    rulerName: '장각',
+  },
+  yuanshu: {
+    hanja: '術',
+    bgColor: '#962b73',
+    darkColor: '#52133e',
+    ringColor: '#7e2260',
+    glyphColor: '#fdf0f8',
+    innerBorderColor: 'rgba(253, 224, 243, 0.58)',
+    rulerName: '원술',
+  },
 };
+
+export function isSpritePortraitFaction(faction: FactionId): faction is SpritePortraitFactionId {
+  return faction !== 'neutral';
+}
+
+export function isSealPortraitFaction(faction: FactionId): faction is SealPortraitFactionId {
+  return faction !== 'neutral';
+}
 
 export const EMOTION_BADGES: Record<PortraitEmotion, string | null> = {
   idle: null,
@@ -163,10 +372,10 @@ export const LORD_DIALOGUES: Record<PlayableFactionId, Record<LordReactionTrigge
       '불바다 속에서 적군이 무너지는 꼴이 가관이군!',
     ],
     lubu_spawn: [
-      '여포 놈이 또 반기를 들었군! 당장 목을 베어라!',
+      '후방에 반란군이 일어났군! 당장 짓밟아 평정하라!',
     ],
     lubu_defeated: [
-      '천하무쌍 여포도 결국 내 발아래 무릎을 꿇었군!',
+      '반란 세력마저 내 발아래 무릎을 꿇었군! 이제 천하는 내 것이다!',
     ],
   },
   wu: {
@@ -206,14 +415,181 @@ export const LORD_DIALOGUES: Record<PlayableFactionId, Record<LordReactionTrigge
       '여포마저 쓰러뜨렸다! 강동의 수성과 지략이 천하를 울린다!',
     ],
   },
+  dongzhuo: {
+    idle: [
+      '서량 철기가 가는 곳마다 성문이 열리고 약탈의 전리품이 쏟아지리라!',
+      '징병에 얽매이지 마라. 적의 성지를 빼앗아 군세를 불려라!',
+      '반동탁 연합이라니 가소롭구나. 낙양과 중원을 공포로 지배하마!',
+    ],
+    recruit: [
+      '민심이 흉흉해도 서량의 위세 앞에 병사는 모이는 법이지!',
+      '징집이 끝났다. 이제 적 성지를 쳐서 두 배로 뜯어내라!',
+    ],
+    attack_win: [
+      '크하하하! 성지를 함락하고 병량과 장정을 모조리 거두어들였다!',
+      '폭정의 위력을 보라! 점령한 성지의 병력이 즉각 불어났다!',
+    ],
+    attack_lose: [
+      '네놈들이 감히 서량 철기를 막아내다니! 다음엔 불태워 버리겠다!',
+      '후퇴하라! 전열을 정비해 더 잔혹하게 짓밟아 주마!',
+    ],
+    defend_win: [
+      '서량군의 철갑을 뚫을 수 있을 줄 알았느냐! 가소롭군!',
+      '적의 공세를 분쇄했다! 당장 역습으로 약탈을 시작하라!',
+    ],
+    defend_lose: [
+      '내 성지를 빼앗다니… 그 대가는 피로 치르게 해주마!',
+      '잠시 내어준 땅이다. 두 배의 군세로 되찾으리라!',
+    ],
+    fire: [
+      '성채째 불태워라! 잿더미 위에 내 패권을 세우겠다!',
+      '화염이 적진을 삼키는 광경이 참으로 통쾌하구나!',
+    ],
+    lubu_spawn: [
+      '황건적 잔당이 감히 고개를 들었느냐! 모조리 쓸어버려라!',
+    ],
+    lubu_defeated: [
+      '황건적의 난을 완전히 진압했다! 천하가 내 위세에 떨고 있다!',
+    ],
+  },
+  yuanshao: {
+    idle: [
+      '사세삼공 명문의 위엄으로 천하 제후를 호령하리라.',
+      '거점이 넓어질수록 매 턴 병력이 절로 불어나니, 판세를 넓혀라.',
+      '하북의 대군을 정돈하여 중원의 패권을 쥐겠노라.',
+    ],
+    recruit: [
+      '원씨 가문의 부름에 하북의 정예가 질서 정연하게 모였구나!',
+      '군세가 더욱 웅장해졌다. 명문의 이름으로 진군하라!',
+    ],
+    attack_win: [
+      '명문의 대군 앞에 성문이 열리는 것은 당연한 이치다!',
+      '또 하나의 거점을 얻었구나! 다음 턴 보충 병력이 더 늘어나리라!',
+    ],
+    attack_lose: [
+      '체면이 깎였구나… 병력을 아껴 다음 턴에 다시 압도하라.',
+      '잠시 막혔을 뿐, 시간은 명문의 편이다.',
+    ],
+    defend_win: [
+      '하북 정예의 수비를 뚫으려 들다니 무모하구나!',
+      '성을 굳건히 지켜냈다. 이제 대군으로 반격하라!',
+    ],
+    defend_lose: [
+      '거점을 잃다니 치욕이로다! 즉시 군사를 돌려 수복하라!',
+      '빼앗긴 성지는 반드시 원씨의 깃발 아래 되돌려 놓겠다.',
+    ],
+    fire: [
+      '화공으로 적의 기세를 꺾어놓았다! 이제 대군으로 밀어붙여라!',
+      '불길이 적진을 어지럽혔으니 승기는 우리에게 기울었구나!',
+    ],
+    lubu_spawn: [
+      '후방에서 반란이 일어났다! 하북의 위엄으로 속히 진압하라!',
+    ],
+    lubu_defeated: [
+      '반란 무리를 말끔히 소탕했다! 명문의 천하통일이 머지않았다!',
+    ],
+  },
+  sunjian: {
+    idle: [
+      '강동의 맹호가 앞장서노라! 단 한 명만 남기고 전군 돌격하라!',
+      '잔류 병력에 얽매이지 말고 과감하게 전선을 뚫어라!',
+      '반동탁 연합의 선봉은 이 손견이 맡겠다!',
+    ],
+    recruit: [
+      '용맹한 장사 병사들이 맹호의 깃발 아래 모였구나!',
+      '병력이 모였으니 지체 말고 적진을 향해 출진하자!',
+    ],
+    attack_win: [
+      '맹호의 발톱을 보았느냐! 적진이 순식간에 무너졌다!',
+      '단숨에 성문을 돌파했다! 이 기세로 낙양까지 밀고 가자!',
+    ],
+    attack_lose: [
+      '놈들도 제법 버티는군! 다시 숨을 고르고 사납게 물어뜯으마!',
+      '물러섬은 없다! 병력을 추슬러 곧바로 재공격하라!',
+    ],
+    defend_win: [
+      '강동의 맹호는 수비에서도 물러서지 않는다!',
+      '적의 공세를 보기 좋게 꺾었다! 즉시 반격의 북을 울려라!',
+    ],
+    defend_lose: [
+      '성지를 내주고 말았군… 맹호의 분노로 반드시 되찾으리라!',
+      '잠시 주춤했을 뿐이다. 더 사납게 되받아쳐 주마!',
+    ],
+    fire: [
+      '화공으로 적의 방어선을 태웠다! 지금 당장 총공격하라!',
+      '불길 너머로 적군이 흔들린다! 맹호처럼 덮쳐라!',
+    ],
+    lubu_spawn: [
+      '황건적이 다시 궐기했구나! 내가 직접 선봉에서 베어 버리겠다!',
+    ],
+    lubu_defeated: [
+      '황건적 대봉기를 완전히 잠재웠다! 천하에 맹호의 이름을 떨쳤노라!',
+    ],
+  },
+  sunce: {
+    idle: [
+      '강동의 소패왕 손책이 나가신다! 번개 같은 강습으로 중원을 휩쓸어라!',
+      '방어는 얇아도 상관없다. 적이 치기 전에 먼저 성문을 부숴라!',
+      '동부 전선의 패권을 쥐고 서쪽 대륙까지 단숨에 질주하리라!',
+    ],
+    recruit: [
+      '강동의 젊은 호걸들이 소패왕의 깃발 아래 구름처럼 몰려들었다!',
+      '병력이 준비되었다! 지체 없이 강습을 개시하라!',
+    ],
+    attack_win: [
+      '하하하! 소패왕의 창끝을 막을 성벽은 천하에 없다!',
+      '압도적인 강습 승리다! 숨 돌릴 틈 없이 다음 성지로 몰아쳐라!',
+    ],
+    attack_lose: [
+      '제법 단단한 성이로군! 하지만 소패왕은 두 번 물러서지 않는다!',
+      '잠시 빗나갔을 뿐이다. 더 거센 기세로 뚫어 버리겠어!',
+    ],
+    defend_win: [
+      '공격만 강한 줄 알았느냐? 수비에서도 결코 밀리지 않는다!',
+      '적의 헛된 공세를 막아냈다! 이제 내 차례다!',
+    ],
+    defend_lose: [
+      '수비가 뚫렸군… 당장 두 배 속도로 되찾고 적의 본진까지 짓밟겠다!',
+      '방어에 얽매이지 마라! 더 강한 강습으로 되갚아 주마!',
+    ],
+    fire: [
+      '화염으로 성문을 흔들었다! 소패왕의 강습을 이어가라!',
+      '불길 속에 적의 전열이 무너졌다! 지금이 돌격할 때다!',
+    ],
+    lubu_spawn: [
+      '원술 그자가 옥새를 들고 황제를 참칭했군! 당장 쳐들어가 옥새를 뺏어오마!',
+    ],
+    lubu_defeated: [
+      '참칭 황제 원술을 완전히 격파했다! 이제 천하는 소패왕의 것이다!',
+    ],
+  },
 };
 
-export const LUBU_TAUNT_LINES = {
-  againstPlayer:
-    '“하하하! 내 앞에서 천하를 논하느냐? 방천화극으로 네 성지를 짓밟아 주마!”',
-  againstRival:
-    '“중원의 군웅들이 모두 허수아비로구나! 이제 이 여포가 천하를 호령하리라!”',
-} as const;
+export const AMBUSH_TAUNT_LINES: Record<
+  AmbushFactionId,
+  { againstPlayer: string; againstRival: string }
+> = {
+  lubu: {
+    againstPlayer:
+      '“하하하! 내 앞에서 천하를 논하느냐? 방천화극으로 네 성지를 짓밟아 주마!”',
+    againstRival:
+      '“중원의 군웅들이 모두 허수아비로구나! 이제 이 여포가 천하를 호령하리라!”',
+  },
+  yellow_turban: {
+    againstPlayer:
+      '“창천은 이미 죽었으니 황천이 서리라! 수만 황건의 물결로 네 성지를 삼키겠다!”',
+    againstRival:
+      '“폭정과 전란에 지친 백성들이 일어섰다! 노란 깃발 아래 천하를 뒤집으리라!”',
+  },
+  yuanshu: {
+    againstPlayer:
+      '“전국옥새가 내 손에 있노라! 중나라 황제의 위엄 앞에 어서 무릎을 꿇어라!”',
+    againstRival:
+      '“천명은 이미 나 원술에게 내렸다! 사방의 군웅들은 모두 신하를 칭하라!”',
+  },
+};
+
+export const LUBU_TAUNT_LINES = AMBUSH_TAUNT_LINES.lubu;
 
 export function pickLordLine(
   faction: PlayableFactionId,

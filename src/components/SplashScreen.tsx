@@ -156,13 +156,20 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
         >
           {/* Breathing layer: scales artwork + citadel click overlay together so anchors never drift */}
           <div className="animate-splash-breathe relative h-full w-full">
-            <img
-              src={artwork.src}
-              alt="딸깍 삼국지 — 5분만에 천하통일 타이틀 일러스트"
-              referrerPolicy="no-referrer"
-              className="block h-full w-full select-none object-cover"
-              data-testid={isPc ? 'splash-img-pc' : 'splash-img-mobile'}
-            />
+            <div
+              className={`relative h-full w-full ${
+                isPc
+                  ? 'origin-[0%_35%] scale-[1.075]'
+                  : 'origin-[0%_45%] scale-[1.075]'
+              }`}
+            >
+              <img
+                src={artwork.src}
+                alt="딸깍 삼국지 — 5분만에 천하통일 타이틀 일러스트"
+                referrerPolicy="no-referrer"
+                className="block h-full w-full select-none object-cover"
+                data-testid={isPc ? 'splash-img-pc' : 'splash-img-mobile'}
+              />
 
             {/* Central Golden Citadel & Hand Cursor "딸깍" Click Ripple + Starlight Sparkles */}
             <div
@@ -260,6 +267,7 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
                 }}
               />
             )}
+            </div>
           </div>
         </div>
 

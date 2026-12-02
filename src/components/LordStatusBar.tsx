@@ -1,6 +1,6 @@
 import { FACTIONS } from '../game/data';
 import type { PortraitEmotion } from '../game/portraits';
-import type { PlayableFactionId } from '../game/types';
+import type { AmbushFactionId, PlayableFactionId } from '../game/types';
 import { LordPortrait } from './LordPortrait';
 
 interface LordStatusBarProps {
@@ -10,6 +10,8 @@ interface LordStatusBarProps {
   lubuAlive: boolean;
   lubuCityCount: number;
   lubuEmotion: PortraitEmotion;
+  ambushFaction?: AmbushFactionId;
+  ambushStatusLabel?: string;
   fireApCost?: number;
   southeastWindActive?: boolean;
   remainingFireUses?: number;
@@ -23,12 +25,15 @@ export function LordStatusBar({
   lubuAlive,
   lubuCityCount,
   lubuEmotion,
+  ambushFaction = 'lubu',
+  ambushStatusLabel = '여포 출몰 중',
   fireApCost = 1,
   southeastWindActive = false,
   remainingFireUses = 0,
   fireDamageRangeText = '20~30%',
 }: LordStatusBarProps) {
   const factionInfo = FACTIONS[playerFaction];
+  const ambushInfo = FACTIONS[ambushFaction];
   const isWu = playerFaction === 'wu';
   const wuFireCompleted = remainingFireUses <= 0;
   const wuFireLabel = wuFireCompleted
@@ -59,7 +64,9 @@ export function LordStatusBar({
                   className="font-display font-bold whitespace-nowrap"
                   style={{ color: factionInfo.color }}
                 >
-                  {factionInfo.shortName} · {factionInfo.ruler}
+                  {factionInfo.shortName === factionInfo.ruler
+                    ? factionInfo.name
+                    : `${factionInfo.shortName} · ${factionInfo.ruler}`}
                 </span>
                 <span aria-hidden="true" className="text-[#a59274]">
                   ·
@@ -107,22 +114,40 @@ export function LordStatusBar({
           </div>
         </div>
 
-        {/* Right: Active Lu Bu Alert Badge (only while Lu Bu is alive on the map) */}
+        {/* Right: Active Ambush Alert Badge (only while scenario ambush faction is alive) */}
         {lubuAlive && (
           <div
             data-testid="lubu-alert-badge"
-            className="flex shrink-0 items-center gap-2 rounded-lg border border-[#581c5c]/45 bg-[#f2e7f4] px-2 py-1 sm:px-2.5 sm:py-1.5"
+            className="flex shrink-0 items-center gap-2 rounded-lg border px-2 py-1 sm:px-2.5 sm:py-1.5"
+            style={{
+              borderColor:
+                ambushFaction === 'yellow_turban' ? '#8a5a00' : `${ambushInfo.color}70`,
+              backgroundColor:
+                ambushFaction === 'yellow_turban' ? '#f6d463' : ambushInfo.softBg,
+            }}
           >
             <LordPortrait
-              faction="lubu"
+              faction={ambushFaction}
               emotion={lubuEmotion}
               size="xs"
             />
             <div className="leading-tight">
-              <div className="text-[11px] font-bold text-[#581c5c] whitespace-nowrap sm:text-xs">
-                여포 출몰 중
+              <div
+                className="text-[11px] font-bold whitespace-nowrap sm:text-xs"
+                style={{
+                  color:
+                    ambushFaction === 'yellow_turban' ? '#2c1b00' : ambushInfo.darkColor,
+                }}
+              >
+                {ambushStatusLabel}
               </div>
-              <div className="tabular-nums text-[10px] font-semibold text-[#753c7a] whitespace-nowrap sm:text-[11px]">
+              <div
+                className="tabular-nums text-[10px] font-semibold whitespace-nowrap sm:text-[11px]"
+                style={{
+                  color:
+                    ambushFaction === 'yellow_turban' ? '#5c3b00' : ambushInfo.color,
+                }}
+              >
                 점령 {lubuCityCount}성
               </div>
             </div>

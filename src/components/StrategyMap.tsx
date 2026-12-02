@@ -441,6 +441,14 @@ export function StrategyMap({
                 <path
                   d={`M ${from.x} ${from.y} Q ${mx} ${my} ${to.x} ${to.y}`}
                   fill="none"
+                  stroke={arrow.faction === 'yellow_turban' ? '#8a5a00' : fColor}
+                  strokeWidth={arrow.faction === 'yellow_turban' ? '6.2' : '0'}
+                  strokeLinecap="round"
+                  opacity={arrow.faction === 'yellow_turban' ? '0.65' : '0'}
+                />
+                <path
+                  d={`M ${from.x} ${from.y} Q ${mx} ${my} ${to.x} ${to.y}`}
+                  fill="none"
                   stroke={fColor}
                   strokeWidth="4"
                   strokeDasharray="9 5"
@@ -457,16 +465,16 @@ export function StrategyMap({
                     height="19"
                     rx="4"
                     fill={fColor}
-                    stroke="#faf3e3"
+                    stroke={arrow.faction === 'yellow_turban' ? '#8a5a00' : '#faf3e3'}
                     strokeWidth="1.5"
                   />
                   <text
                     x="0"
                     y="3"
                     textAnchor="middle"
-                    fill="#ffffff"
+                    fill={arrow.faction === 'yellow_turban' ? '#2c1b00' : '#ffffff'}
                     fontSize="11"
-                    fontWeight="700"
+                    fontWeight="800"
                     className="tabular-nums"
                   >
                     {arrow.kind === 'attack' ? `⚔${arrow.troops}` : `→${arrow.troops}`}
@@ -598,8 +606,26 @@ export function StrategyMap({
                   cy="0"
                   r={radius}
                   fill={faction.color}
-                  stroke={isImperial ? '#f7dc88' : '#faf3e3'}
-                  strokeWidth={isMobile ? (isImperial ? 2.8 : 2.5) : isImperial ? 2.4 : 2.2}
+                  stroke={
+                    city.owner === 'yellow_turban'
+                      ? '#8a5a00'
+                      : isImperial
+                        ? '#f7dc88'
+                        : '#faf3e3'
+                  }
+                  strokeWidth={
+                    city.owner === 'yellow_turban'
+                      ? isMobile
+                        ? 3
+                        : 2.6
+                      : isMobile
+                        ? isImperial
+                          ? 2.8
+                          : 2.5
+                        : isImperial
+                          ? 2.4
+                          : 2.2
+                  }
                 />
 
                 {/* Subtle inner fortress ring */}
@@ -608,9 +634,9 @@ export function StrategyMap({
                   cy="0"
                   r={radius - 3.5}
                   fill="none"
-                  stroke="#ffffff"
-                  strokeWidth="0.75"
-                  strokeOpacity="0.4"
+                  stroke={city.owner === 'yellow_turban' ? '#8a5a00' : '#ffffff'}
+                  strokeWidth="0.85"
+                  strokeOpacity={city.owner === 'yellow_turban' ? '0.45' : '0.4'}
                 />
 
                 {/* Troop Count inside Node */}
@@ -618,13 +644,16 @@ export function StrategyMap({
                   x="0"
                   y={troopTextY}
                   textAnchor="middle"
-                  fill="#ffffff"
+                  fill={city.owner === 'yellow_turban' ? '#2c1b00' : '#ffffff'}
                   fontSize={troopFontSize}
-                  fontWeight={isMobile ? '800' : '700'}
+                  fontWeight={city.owner === 'yellow_turban' || isMobile ? '800' : '700'}
                   className="tabular-nums font-bold"
                   style={{
                     paintOrder: 'stroke',
-                    stroke: 'rgba(0,0,0,0.42)',
+                    stroke:
+                      city.owner === 'yellow_turban'
+                        ? 'rgba(255, 247, 212, 0.72)'
+                        : 'rgba(0,0,0,0.42)',
                     strokeWidth: isMobile ? '2.6px' : '2px',
                   }}
                 >

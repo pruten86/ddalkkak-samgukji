@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Crown,
@@ -12,14 +12,22 @@ import {
 } from 'lucide-react';
 import { FACTIONS, VICTORY_RANK_GUIDE_TEXT, VICTORY_RANK_STYLES } from '../game/data';
 import { calculateAchievementScore, calculateVictoryRank } from '../game/engine';
-import { LUBU_TAUNT_LINES } from '../game/portraits';
+import { AMBUSH_TAUNT_LINES } from '../game/portraits';
+import { DEFAULT_SCENARIO_ID, getScenarioConfig } from '../game/scenarios';
 import { sound } from '../game/sound';
-import type { GameEventModalData, GameStats, PlayableFactionId } from '../game/types';
+import type {
+  AmbushFactionId,
+  GameEventModalData,
+  GameStats,
+  PlayableFactionId,
+  ScenarioId,
+} from '../game/types';
 import { submitHallOfFameEntry, type HallOfFameEntry } from '../lib/supabase';
 import {
   downloadCertificateImage,
   generateCertificatePreviewAsset,
   isInAppBrowser,
+  preloadPortraitSheet,
   shareCertificateFile,
   shareCertificateRecord,
   type CertificateData,
@@ -32,36 +40,74 @@ interface EventModalProps {
   onClose: () => void;
 }
 
+const AMBUSH_STAGE_THEME: Record<
+  AmbushFactionId,
+  {
+    bgGradient: string;
+    boltColor1: string;
+    boltColor2: string;
+    subtitleColor: string;
+    tauntBorder: string;
+    tauntText: string;
+  }
+> = {
+  lubu: {
+    bgGradient:
+      'radial-gradient(circle at 50% 34%, rgba(138, 43, 146, 0.72) 0%, rgba(56, 16, 62, 0.96) 54%, rgba(24, 8, 28, 1) 100%)',
+    boltColor1: '#e9b3ff',
+    boltColor2: '#f0abfc',
+    subtitleColor: '#e7b8f0',
+    tauntBorder: 'rgba(216, 156, 230, 0.35)',
+    tauntText: '#fce9ff',
+  },
+  yellow_turban: {
+    bgGradient:
+      'radial-gradient(circle at 50% 34%, rgba(224, 164, 0, 0.72) 0%, rgba(102, 66, 4, 0.96) 54%, rgba(36, 22, 2, 1) 100%)',
+    boltColor1: '#fde047',
+    boltColor2: '#facc15',
+    subtitleColor: '#fde68a',
+    tauntBorder: 'rgba(250, 204, 21, 0.45)',
+    tauntText: '#fef9c3',
+  },
+  yuanshu: {
+    bgGradient:
+      'radial-gradient(circle at 50% 34%, rgba(154, 42, 118, 0.72) 0%, rgba(78, 18, 59, 0.96) 54%, rgba(30, 7, 24, 1) 100%)',
+    boltColor1: '#f5b8e3',
+    boltColor2: '#e879f9',
+    subtitleColor: '#f5c7e8',
+    tauntBorder: 'rgba(240, 171, 252, 0.4)',
+    tauntText: '#fdf2fa',
+  },
+};
+
 export function EventModal({ event, onClose }: EventModalProps) {
-  const isLuBu = Boolean(event.isLuBu);
-  const lubuTaunt = event.victimIsPlayer
-    ? LUBU_TAUNT_LINES.againstPlayer
-    : LUBU_TAUNT_LINES.againstRival;
+  const isAmbush = Boolean(event.isLuBu);
+  const ambushFaction: AmbushFactionId = event.ambushFaction ?? 'lubu';
+  const ambushStage = AMBUSH_STAGE_THEME[ambushFaction];
+  const ambushTaunt = event.victimIsPlayer
+    ? AMBUSH_TAUNT_LINES[ambushFaction].againstPlayer
+    : AMBUSH_TAUNT_LINES[ambushFaction].againstRival;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="event-modal-title"
-      data-testid={isLuBu ? 'lubu-event-modal' : 'random-event-modal'}
+      data-testid={isAmbush ? 'lubu-event-modal' : 'random-event-modal'}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
     >
       <div
-        className={`w-full max-w-md overflow-hidden rounded-lg border-2 bg-[#faf3e3] shadow-2xl ${
-          isLuBu ? 'border-[#581c5c]' : 'border-[#b89f76]'
-        }`}
+        className="w-full max-w-md overflow-hidden rounded-lg border-2 bg-[#faf3e3] shadow-2xl"
+        style={{ borderColor: isAmbush ? event.accentColor : '#b89f76' }}
       >
-        {isLuBu ? (
-          /* Dramatic Lu Bu Arrival Stage — Purple Lightning & Crimson Flame Backdrop */
+        {isAmbush ? (
+          /* Dramatic Ambush Faction Arrival Stage */
           <div
             data-testid="lubu-appear-stage"
             className="relative overflow-hidden px-5 pt-6 pb-5 text-center text-[#faf3e3]"
-            style={{
-              background:
-                'radial-gradient(circle at 50% 34%, rgba(138, 43, 146, 0.72) 0%, rgba(56, 16, 62, 0.96) 54%, rgba(24, 8, 28, 1) 100%)',
-            }}
+            style={{ background: ambushStage.bgGradient }}
           >
-            {/* Subtle Crimson Ember Glow at Bottom */}
+            {/* Subtle Ember Glow at Bottom */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 bottom-0 h-20"
@@ -71,7 +117,7 @@ export function EventModal({ event, onClose }: EventModalProps) {
               }}
             />
 
-            {/* Purple Lightning Bolts SVG */}
+            {/* Lightning Bolts SVG */}
             <svg
               viewBox="0 0 400 180"
               aria-hidden="true"
@@ -80,12 +126,12 @@ export function EventModal({ event, onClose }: EventModalProps) {
             >
               <path
                 d="M52 0 L84 48 L64 56 L106 118 L82 76 L102 68 Z"
-                fill="#e9b3ff"
+                fill={ambushStage.boltColor1}
                 fillOpacity="0.45"
               />
               <path
                 d="M348 0 L314 52 L334 60 L292 126 L318 80 L298 72 Z"
-                fill="#f0abfc"
+                fill={ambushStage.boltColor2}
                 fillOpacity="0.42"
               />
               <path
@@ -98,21 +144,28 @@ export function EventModal({ event, onClose }: EventModalProps) {
             </svg>
 
             <div className="relative z-10 flex flex-col items-center">
-              <LordPortrait faction="lubu" emotion="appear" size="xl" />
-              <p className="mt-3 text-xs font-bold tracking-[0.14em] text-[#e7b8f0]">
+              <LordPortrait faction={ambushFaction} emotion="appear" size="xl" />
+              <p
+                className="mt-3 text-xs font-bold tracking-[0.14em]"
+                style={{ color: ambushStage.subtitleColor }}
+              >
                 {event.subtitle}
               </p>
               <h2
                 id="event-modal-title"
-                className="mt-0.5 font-display text-2xl font-black tracking-tight text-[#fff7ec]"
+                className="mt-0.5 font-display text-2xl font-black tracking-tight text-[#fff7ec] break-keep"
               >
                 {event.title}
               </h2>
               <p
                 data-testid="lubu-taunt-line"
-                className="mt-3 w-full rounded-md border border-[#d89ce6]/35 bg-black/35 px-3.5 py-2 font-display text-xs font-bold leading-relaxed text-[#fce9ff] sm:text-sm"
+                className="mt-3 w-full rounded-md border bg-black/35 px-3.5 py-2 font-display text-xs font-bold leading-relaxed break-keep sm:text-sm"
+                style={{
+                  borderColor: ambushStage.tauntBorder,
+                  color: ambushStage.tauntText,
+                }}
               >
-                {lubuTaunt}
+                {ambushTaunt}
               </p>
             </div>
           </div>
@@ -139,22 +192,25 @@ export function EventModal({ event, onClose }: EventModalProps) {
           </div>
         )}
 
-        <div className={isLuBu ? 'p-5 sm:p-6' : 'px-6 pb-6'}>
-          {isLuBu && (
-            <div className="mb-2.5 flex items-center gap-1.5 text-xs font-bold text-[#581c5c]">
+        <div className={isAmbush ? 'p-5 sm:p-6' : 'px-6 pb-6'}>
+          {isAmbush && (
+            <div
+              className="mb-2.5 flex items-center gap-1.5 text-xs font-bold"
+              style={{ color: FACTIONS[ambushFaction].darkColor }}
+            >
               <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>긴급 전보</span>
             </div>
           )}
 
-          <p className="mb-4 text-sm leading-relaxed text-[#3a3126]">{event.description}</p>
+          <p className="mb-4 text-sm leading-relaxed text-[#3a3126] break-keep">{event.description}</p>
 
           <div
-            className="mb-5 rounded-md border px-3.5 py-2.5 text-xs font-semibold"
+            className="mb-5 rounded-md border px-3.5 py-2.5 text-xs font-semibold break-keep"
             style={{
               borderColor: `${event.accentColor}44`,
               backgroundColor: `${event.accentColor}12`,
-              color: event.accentColor,
+              color: isAmbush ? FACTIONS[ambushFaction].darkColor : event.accentColor,
             }}
           >
             {event.effectSummary}
@@ -168,9 +224,11 @@ export function EventModal({ event, onClose }: EventModalProps) {
             }}
             data-testid="btn-close-event"
             className="min-h-[44px] w-full rounded-md px-4 py-2.5 font-display text-sm font-bold text-[#faf4e6] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a]"
-            style={{ backgroundColor: event.accentColor }}
+            style={{
+              backgroundColor: isAmbush ? FACTIONS[ambushFaction].darkColor : event.accentColor,
+            }}
           >
-            {isLuBu
+            {isAmbush
               ? event.victimIsPlayer
                 ? '긴급 대응에 나선다'
                 : '형세를 주시한다'
@@ -183,6 +241,7 @@ export function EventModal({ event, onClose }: EventModalProps) {
 }
 
 interface SettlementModalProps {
+  scenarioId?: ScenarioId;
   outcome: 'victory' | 'defeat';
   turn: number;
   playerFaction: PlayableFactionId;
@@ -198,6 +257,7 @@ interface SettlementModalProps {
 }
 
 export function SettlementModal({
+  scenarioId = DEFAULT_SCENARIO_ID,
   outcome,
   turn,
   playerFaction,
@@ -212,6 +272,7 @@ export function SettlementModal({
   onReturnLobby,
 }: SettlementModalProps) {
   const isVictory = outcome === 'victory';
+  const scenario = getScenarioConfig(scenarioId);
   const rankInfo = calculateVictoryRank(turn);
   const scoreInfo = calculateAchievementScore(turn, totalTroops, lubuDefeated);
   const faction = FACTIONS[playerFaction];
@@ -225,7 +286,12 @@ export function SettlementModal({
   const [certPreview, setCertPreview] = useState<CertificatePreviewAsset | null>(null);
   const [previewSharing, setPreviewSharing] = useState(false);
 
+  useEffect(() => {
+    void preloadPortraitSheet();
+  }, []);
+
   const buildCertificateData = (): CertificateData => ({
+    scenarioId,
     nickname,
     factionId: playerFaction,
     rank: rankInfo.rank,
@@ -257,6 +323,7 @@ export function SettlementModal({
     setFormError(null);
     try {
       const { entry } = await submitHallOfFameEntry({
+        scenario_id: scenarioId,
         nickname: trimmed,
         faction: playerFaction,
         rank: rankInfo.rank,
@@ -279,9 +346,8 @@ export function SettlementModal({
     setActionNotice(null);
     try {
       const certData = buildCertificateData();
-      // In KakaoTalk and other in-app WebViews, never trigger programmatic <a download>
-      // because OS DownloadManager rejects blob:/data: URLs with "unsupported format".
       if (isInAppBrowser()) {
+        await preloadPortraitSheet();
         const preview = generateCertificatePreviewAsset(certData);
         setCertPreview(preview);
         return;
@@ -305,7 +371,6 @@ export function SettlementModal({
       if (result === 'shared') {
         setActionNotice('천하통일 인증서를 공유했습니다!');
       }
-      // 'cancelled' (AbortError) is intentionally ignored without showing an error
     } finally {
       setPreviewSharing(false);
     }
@@ -348,7 +413,7 @@ export function SettlementModal({
 
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[#6e5d47]">
-              딸깍 삼국지 · {faction.name} [{faction.traitName}] · 제 {turn}턴
+              {scenario.name} · {faction.name} [{faction.traitName}] · 제 {turn}턴
             </p>
             <h2
               id="settlement-modal-title"
@@ -356,7 +421,7 @@ export function SettlementModal({
             >
               {isVictory ? '5분만에 천하통일!' : '세력 멸망'}
             </h2>
-            <p className="mt-0.5 text-xs text-[#594b3a]">
+            <p className="mt-0.5 text-xs text-[#594b3a] break-keep">
               {isVictory
                 ? `${rankInfo.title} — ${rankInfo.comment}`
                 : '모든 성지를 상실하여 대업이 좌절되었습니다.'}
@@ -422,7 +487,7 @@ export function SettlementModal({
               </span>
             </div>
             <p className="mt-1 text-[11px] tabular-nums text-[#69542c]">
-              기본 {scoreInfo.baseScore.toLocaleString('ko-KR')} + 여포 토벌{' '}
+              기본 {scoreInfo.baseScore.toLocaleString('ko-KR')} + {scenario.ambushDefeatLabel}{' '}
               {scoreInfo.lubuBonus.toLocaleString('ko-KR')} + 잔여 병력{' '}
               {scoreInfo.troopBonus.toLocaleString('ko-KR')}
             </p>
@@ -452,7 +517,7 @@ export function SettlementModal({
             </p>
           </div>
           <div className="rounded-md border border-[#ded0b4] bg-[#f3ead6] px-3 py-2">
-            <p className="text-xs text-[#695a46]">여포 토벌</p>
+            <p className="text-xs text-[#695a46]">{scenario.ambushDefeatLabel}</p>
             <p className="font-display text-base font-bold text-[#1f1a14]">
               {lubuDefeated ? '토벌 완료 (+1,500)' : lubuSpawned ? '미토벌' : '미출현'}
             </p>
@@ -597,7 +662,6 @@ export function SettlementModal({
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-3 sm:p-4"
         >
           <div className="flex max-h-[94dvh] w-full max-w-md flex-col overflow-hidden rounded-lg border-2 border-[#b49b6c] bg-[#faf3e3] shadow-2xl">
-            {/* Top Header */}
             <div className="flex items-center justify-between gap-2 border-b border-[#dfd0b3] bg-[#f2e6ce] px-4 py-3">
               <h3
                 id="cert-preview-title"
@@ -619,7 +683,6 @@ export function SettlementModal({
               </button>
             </div>
 
-            {/* Clear Long-Press Save Instruction Banner */}
             <div
               data-testid="cert-preview-guide-banner"
               className="border-b border-[#dcc48c] bg-[#f7e9c2] px-4 py-2.5 text-center text-xs font-bold leading-snug text-[#5c3d0c]"
@@ -627,7 +690,6 @@ export function SettlementModal({
               카카오톡에서는 아래 이미지를 꾹(1초 이상) 눌러 「이미지 저장」을 선택해 주세요!
             </div>
 
-            {/* Unobstructed PNG Image Area — Topmost Touch Target for Long-Press Save */}
             <div className="flex-1 overflow-y-auto bg-[#efe4cc]/65 p-3">
               <img
                 src={certPreview.dataUrl}
@@ -637,7 +699,6 @@ export function SettlementModal({
               />
             </div>
 
-            {/* Bottom Actions & Helper Notice */}
             <div className="space-y-2 border-t border-[#dfd0b3] bg-[#f3e8d2] px-4 py-3">
               <div className="flex items-center justify-end gap-2">
                 {certPreview.canNativeShareFile && certPreview.file && (
@@ -679,10 +740,14 @@ export function SettlementModal({
 }
 
 interface RulesModalProps {
+  scenarioId?: ScenarioId;
   onClose: () => void;
 }
 
-export function RulesModal({ onClose }: RulesModalProps) {
+export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesModalProps) {
+  const scenario = getScenarioConfig(scenarioId);
+  const ambushInfo = FACTIONS[scenario.ambushFaction];
+
   return (
     <div
       role="dialog"
@@ -694,9 +759,14 @@ export function RulesModal({ onClose }: RulesModalProps) {
         <div className="mb-4 flex items-center justify-between border-b border-[#dfd0b3] pb-3">
           <div className="flex items-center gap-2">
             <ScrollText className="h-5 w-5 text-[#7a5d2e]" aria-hidden="true" />
-            <h2 id="rules-modal-title" className="font-display text-xl font-bold text-[#1f1a14]">
-              딸깍 삼국지 병법서
-            </h2>
+            <div>
+              <h2 id="rules-modal-title" className="font-display text-xl font-bold text-[#1f1a14]">
+                딸깍 삼국지 병법서
+              </h2>
+              <p className="text-[11px] font-semibold text-[#7a613c]">
+                현재 시나리오: {scenario.name}
+              </p>
+            </div>
           </div>
           <button
             type="button"
@@ -716,10 +786,10 @@ export function RulesModal({ onClose }: RulesModalProps) {
             <h3 className="font-display font-bold text-[#1f1a14]">턴 규칙 및 명령 (행동력 2)</h3>
             <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs leading-relaxed">
               <li>
-                <strong>징병 (1 AP)</strong>: 선택한 아군 성지에 병력 +35 충원 (촉 +25% 적용 시 +44).
+                <strong>징병 (1 AP)</strong>: 선택한 아군 성지에 기본 병력 +35 충원 (세력별 증감 적용).
               </li>
               <li>
-                <strong>출진 / 수송 (1 AP)</strong>: 인접 성지로 병력의 50% / 80% / 95%를 파병 (최소 5명 잔류).
+                <strong>출진 / 수송 (1 AP)</strong>: 인접 성지로 병력의 50% / 80% / 95%를 파병 (기본 최소 5명 잔류, 손견은 1명 잔류).
               </li>
               <li>
                 <strong>화공 계략 (턴당 1회)</strong>: 인접 적 성지에 화공을 펼쳐 병력을
@@ -735,31 +805,38 @@ export function RulesModal({ onClose }: RulesModalProps) {
           </section>
 
           <section>
-            <h3 className="font-display font-bold text-[#1f1a14]">세력 고유 특성</h3>
+            <h3 className="font-display font-bold text-[#1f1a14]">
+              {scenario.name} 세력 고유 특성
+            </h3>
             <ul className="mt-1.5 space-y-1 text-xs leading-relaxed">
+              {scenario.majorFactions.map((fid) => {
+                const f = FACTIONS[fid];
+                return (
+                  <li key={fid}>
+                    <strong style={{ color: f.color }}>{f.name}</strong> — [{f.traitName}]{' '}
+                    {f.traitSummary}
+                  </li>
+                );
+              })}
               <li>
-                <strong style={{ color: FACTIONS.shu.color }}>촉(유비)</strong> — [인덕] 징병량 +25%
-              </li>
-              <li>
-                <strong style={{ color: FACTIONS.wei.color }}>위(조조)</strong> — [패도] 공격력 +15%
-              </li>
-              <li>
-                <strong style={{ color: FACTIONS.wu.color }}>오(손권)</strong> — [수성] 방어력 +20%,
-                턴당 첫 화공 0 AP
-              </li>
-              <li>
-                <strong style={{ color: FACTIONS.lubu.color }}>여포군</strong> — [무쌍] 공격 +35%, 방어 +10%, 징병 +15%
+                <strong style={{ color: ambushInfo.darkColor }}>{ambushInfo.name}</strong> — [
+                {ambushInfo.traitName}] {ambushInfo.traitSummary}
               </li>
             </ul>
           </section>
 
           <section>
-            <h3 className="font-display font-bold text-[#1f1a14]">돌발 사건 및 여포의 출현</h3>
+            <h3 className="font-display font-bold text-[#1f1a14]">
+              돌발 사건 및 {scenario.ambushTitle}
+            </h3>
             <p className="mt-1.5 text-xs leading-relaxed">
-              매 3턴(3, 6, 9턴...)마다 삼국지 돌발 사건이 발생합니다. 또한 5턴 이후 주요 3세력 중
-              선두가 영토 6~11개를 차지하고 2위와 3개 이상 차이를 벌리면, 방심한 후방 성지에서
-              <strong> 여포군</strong>이 반기를 들고 출현합니다. 여포군을 멸망시키면 통일 시{' '}
-              <strong>+1,500점</strong> 보너스를 받습니다.
+              매 3턴(3, 6, 9턴...)마다 돌발 사건이 발생합니다. 또한 5턴 이후 주요 3세력 중 선두가
+              영토 6~11개를 차지하고 2위와 3개 이상 차이를 벌리면, 취약한 후방 거점에서{' '}
+              <strong>{ambushInfo.name}</strong>이 궐기합니다.{' '}
+              {scenario.ambushFaction === 'yellow_turban'
+                ? '황건적은 취약 거점 최대 2곳에서 동시에 봉기합니다. '
+                : ''}
+              {ambushInfo.name}을 멸망시키면 통일 시 <strong>+1,500점</strong> 보너스를 받습니다.
             </p>
           </section>
 
@@ -771,7 +848,8 @@ export function RulesModal({ onClose }: RulesModalProps) {
               <strong>C</strong> · 36~40턴 <strong>D</strong> · 41턴 이상 <strong>E</strong>
             </p>
             <p className="mt-1 text-xs text-[#594b3a]">
-              업적 점수: 기본점수(최대 10,000, 턴당 -150, 최소 500) + 여포 토벌(1,500) + 잔여 병력(최대 1,500)
+              업적 점수: 기본점수(최대 10,000, 턴당 -150, 최소 500) + {scenario.ambushDefeatLabel}
+              (1,500) + 잔여 병력(최대 1,500)
             </p>
           </section>
         </div>

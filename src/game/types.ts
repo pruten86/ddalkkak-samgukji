@@ -1,5 +1,17 @@
-export type PlayableFactionId = 'shu' | 'wei' | 'wu';
-export type FactionId = PlayableFactionId | 'neutral' | 'lubu';
+export type ScenarioId = 'three_kingdoms' | 'anti_dongzhuo' | 'warlords_195';
+
+export type PlayableFactionId =
+  | 'shu'
+  | 'wei'
+  | 'wu'
+  | 'dongzhuo'
+  | 'yuanshao'
+  | 'sunjian'
+  | 'sunce';
+
+export type AmbushFactionId = 'lubu' | 'yellow_turban' | 'yuanshu';
+
+export type FactionId = PlayableFactionId | AmbushFactionId | 'neutral';
 
 export type CityId =
   | 'beiping'
@@ -48,6 +60,27 @@ export interface FactionConfig {
   startSummary?: string;
 }
 
+export interface ScenarioCityOverride {
+  owner: PlayableFactionId;
+  troops: number;
+}
+
+export interface ScenarioConfig {
+  id: ScenarioId;
+  year: number;
+  name: string;
+  tabLabel: string;
+  filterLabel: string;
+  description: string;
+  majorFactions: [PlayableFactionId, PlayableFactionId, PlayableFactionId];
+  defaultFaction: PlayableFactionId;
+  ambushFaction: AmbushFactionId;
+  ambushTitle: string;
+  ambushStatusLabel: string;
+  ambushDefeatLabel: string;
+  startingCities: Partial<Record<CityId, ScenarioCityOverride>>;
+}
+
 export interface CityDefinition {
   id: CityId;
   name: string;
@@ -55,6 +88,7 @@ export interface CityDefinition {
   y: number;
   initialOwner: FactionId;
   initialTroops: number;
+  neutralTroops?: number;
   adjacent: CityId[];
   isImperial?: boolean;
 }
@@ -81,6 +115,7 @@ export interface BattleResult {
   defensePower: number;
   attackerWon: boolean;
   remainingTroops: number;
+  plunderBonus?: number;
 }
 
 export interface MarchArrowEffect {
@@ -118,8 +153,10 @@ export interface GameEventModalData {
   effectSummary: string;
   accentColor: string;
   isLuBu?: boolean;
+  ambushFaction?: AmbushFactionId;
   victimIsPlayer?: boolean;
   targetCityId?: CityId;
+  targetCityIds?: CityId[];
 }
 
 export interface ChronicleEntry {
@@ -138,6 +175,7 @@ export interface GameStats {
 }
 
 export interface GameState {
+  scenarioId: ScenarioId;
   phase: GamePhase;
   playerFaction: PlayableFactionId;
   turn: number;

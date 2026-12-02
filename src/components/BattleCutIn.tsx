@@ -97,7 +97,16 @@ export function BattleCutIn({ cutIn, onDismiss }: BattleCutInProps) {
         {/* Center: VS Result Headline */}
         <div className="min-w-0 flex-1 text-center">
           <div className="mb-0.5 flex items-center justify-center gap-1.5 text-[10px] font-bold tracking-wider text-[#cbbca3]">
-            <span style={{ color: attacker.color === '#581c5c' ? '#d8a6e0' : '#f2dfc0' }}>
+            <span
+              style={{
+                color:
+                  attacker.color === '#581c5c' ||
+                  attacker.color === '#4a192c' ||
+                  attacker.color === '#7e2260'
+                    ? '#e8c4d4'
+                    : '#f2dfc0',
+              }}
+            >
               공격
             </span>
             <span

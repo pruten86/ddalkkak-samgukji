@@ -66,6 +66,22 @@ test('normalizeHallOfFameRow maps SS~E rank_grade, rank, and grade columns clean
     score: 5200,
   });
   assert.equal(fromInvalidRank.rank, 'C');
+  assert.equal(fromInvalidRank.scenario_id, 'three_kingdoms');
+
+  const fromScenarioRow = normalizeHallOfFameRow({
+    id: '4',
+    scenario_id: 'anti_dongzhuo',
+    nickname: '서량패왕',
+    faction: 'dongzhuo',
+    rank_grade: 'S',
+    turns: 18,
+    lubu_defeated: true,
+    score: 9800,
+    created_at: '2026-12-01T00:00:00Z',
+  });
+  assert.equal(fromScenarioRow.scenario_id, 'anti_dongzhuo');
+  assert.equal(fromScenarioRow.faction, 'dongzhuo');
+  assert.equal(fromScenarioRow.rank, 'S');
 });
 
 test('formatHallOfFameDateTime converts UTC timestamps to KST (Asia/Seoul) YYYY.MM.DD including midnight & year rollover', () => {

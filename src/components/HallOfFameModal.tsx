@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Flame, Medal, Trophy, X } from 'lucide-react';
 import { FACTIONS, VICTORY_RANK_STYLES } from '../game/data';
+import { SCENARIO_ORDER, getScenarioConfig } from '../game/scenarios';
 import { sound } from '../game/sound';
-import type { PlayableFactionId } from '../game/types';
+import type { PlayableFactionId, ScenarioId } from '../game/types';
 import {
   fetchHallOfFame,
   formatHallOfFameDateTime,
@@ -17,14 +18,56 @@ interface HallOfFameModalProps {
   recentEntry?: HallOfFameEntry | null;
 }
 
-type FilterTab = 'all' | PlayableFactionId;
+type ScenarioFilterTab = 'all' | ScenarioId;
+type FactionFilterTab = 'all' | PlayableFactionId;
 
-const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
+const SCENARIO_FILTER_TABS: Array<{ id: ScenarioFilterTab; label: string }> = [
   { id: 'all', label: '전체' },
-  { id: 'wei', label: '위(조조)' },
-  { id: 'shu', label: '촉(유비)' },
-  { id: 'wu', label: '오(손권)' },
+  ...SCENARIO_ORDER.map((id) => ({
+    id,
+    label: getScenarioConfig(id).filterLabel,
+  })),
 ];
+
+function getFactionFilterTabs(scenarioFilter: ScenarioFilterTab): Array<{
+  id: FactionFilterTab;
+  label: string;
+}> {
+  if (scenarioFilter === 'three_kingdoms') {
+    return [
+      { id: 'all', label: '전체 세력' },
+      { id: 'wei', label: '위(조조)' },
+      { id: 'shu', label: '촉(유비)' },
+      { id: 'wu', label: '오(손권)' },
+    ];
+  }
+  if (scenarioFilter === 'anti_dongzhuo') {
+    return [
+      { id: 'all', label: '전체 세력' },
+      { id: 'dongzhuo', label: '동탁' },
+      { id: 'yuanshao', label: '원소' },
+      { id: 'sunjian', label: '손견' },
+    ];
+  }
+  if (scenarioFilter === 'warlords_195') {
+    return [
+      { id: 'all', label: '전체 세력' },
+      { id: 'yuanshao', label: '원소' },
+      { id: 'wei', label: '위(조조)' },
+      { id: 'sunce', label: '손책' },
+    ];
+  }
+  return [
+    { id: 'all', label: '전체 세력' },
+    { id: 'wei', label: '위' },
+    { id: 'shu', label: '촉' },
+    { id: 'wu', label: '오' },
+    { id: 'dongzhuo', label: '동탁' },
+    { id: 'yuanshao', label: '원소' },
+    { id: 'sunjian', label: '손견' },
+    { id: 'sunce', label: '손책' },
+  ];
+}
 
 type TopTierNumber = 1 | 2 | 3;
 
@@ -139,24 +182,28 @@ function RankCrownIcon({
 function mergeRecentEntry(
   entries: HallOfFameEntry[],
   recentEntry: HallOfFameEntry | null | undefined,
-  activeTab: FilterTab
+  activeFaction: FactionFilterTab,
+  activeScenario: ScenarioFilterTab
 ): HallOfFameEntry[] {
   if (!recentEntry) return entries;
-  if (activeTab !== 'all' && recentEntry.faction !== activeTab) return entries;
+  if (activeScenario !== 'all' && recentEntry.scenario_id !== activeScenario) return entries;
+  if (activeFaction !== 'all' && recentEntry.faction !== activeFaction) return entries;
   const alreadyPresent = entries.some(
     (item) =>
       item.id === recentEntry.id ||
       (item.nickname === recentEntry.nickname &&
         item.score === recentEntry.score &&
         item.turns === recentEntry.turns &&
-        item.faction === recentEntry.faction)
+        item.faction === recentEntry.faction &&
+        item.scenario_id === recentEntry.scenario_id)
   );
   if (alreadyPresent) return entries;
   return sortHallOfFameEntries([...entries, recentEntry]);
 }
 
 export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) {
-  const [activeTab, setActiveTab] = useState<FilterTab>('all');
+  const [activeScenario, setActiveScenario] = useState<ScenarioFilterTab>('all');
+  const [activeFaction, setActiveFaction] = useState<FactionFilterTab>('all');
   const [entries, setEntries] = useState<HallOfFameEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState<'supabase' | 'local'>(
@@ -164,14 +211,25 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const factionTabs = useMemo(() => getFactionFilterTabs(activeScenario), [activeScenario]);
+
+  const handleSelectScenario = (nextScenario: ScenarioFilterTab) => {
+    sound.playClick();
+    setActiveScenario(nextScenario);
+    const nextTabs = getFactionFilterTabs(nextScenario);
+    if (!nextTabs.some((t) => t.id === activeFaction)) {
+      setActiveFaction('all');
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setErrorMsg(null);
 
-    void fetchHallOfFame(activeTab).then((res) => {
+    void fetchHallOfFame(activeFaction, activeScenario).then((res) => {
       if (cancelled) return;
-      setEntries(mergeRecentEntry(res.entries, recentEntry, activeTab));
+      setEntries(mergeRecentEntry(res.entries, recentEntry, activeFaction, activeScenario));
       setSource(res.source);
       setErrorMsg(res.error ?? null);
       setLoading(false);
@@ -180,14 +238,15 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
     return () => {
       cancelled = true;
     };
-  }, [activeTab, recentEntry]);
+  }, [activeFaction, activeScenario, recentEntry]);
 
   // Realtime Supabase INSERT subscription
   useEffect(() => {
     if (!isSupabaseConfigured) return;
 
     const unsubscribe = subscribeHallOfFameInserts((newRow) => {
-      if (activeTab !== 'all' && newRow.faction !== activeTab) return;
+      if (activeScenario !== 'all' && newRow.scenario_id !== activeScenario) return;
+      if (activeFaction !== 'all' && newRow.faction !== activeFaction) return;
       setEntries((prev) => {
         if (prev.some((item) => item.id === newRow.id)) return prev;
         return sortHallOfFameEntries([...prev, newRow]);
@@ -195,7 +254,7 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
     });
 
     return unsubscribe;
-  }, [activeTab]);
+  }, [activeFaction, activeScenario]);
 
   return (
     <div
@@ -244,15 +303,42 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
           </button>
         </div>
 
-        {/* Faction Filter Tabs */}
-        <div className="border-b border-[#dfd0b3] bg-[#f7eedb] px-4 py-2.5 sm:px-5">
+        {/* Scenario & Faction Filter Tabs */}
+        <div className="space-y-2 border-b border-[#dfd0b3] bg-[#f7eedb] px-4 py-2.5 sm:px-5">
+          <div
+            role="tablist"
+            aria-label="시나리오별 순위 필터"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {SCENARIO_FILTER_TABS.map((tab) => {
+              const active = activeScenario === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`hof-scenario-${tab.id}`}
+                  onClick={() => handleSelectScenario(tab.id)}
+                  className={`min-h-[34px] rounded-md px-3 py-1 font-display text-xs font-bold transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#8d1f17] text-[#faf4e6] shadow-2xs'
+                      : 'border border-[#d1c0a0] bg-[#faf4e6] text-[#524636] hover:bg-[#ede2cc]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
           <div
             role="tablist"
             aria-label="세력별 순위 필터"
             className="flex flex-wrap items-center gap-1.5"
           >
-            {FILTER_TABS.map((tab) => {
-              const active = activeTab === tab.id;
+            {factionTabs.map((tab) => {
+              const active = activeFaction === tab.id;
               return (
                 <button
                   key={tab.id}
@@ -262,12 +348,12 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                   data-testid={`hof-tab-${tab.id}`}
                   onClick={() => {
                     sound.playClick();
-                    setActiveTab(tab.id);
+                    setActiveFaction(tab.id);
                   }}
-                  className={`min-h-[34px] rounded-md px-3 py-1 text-xs font-bold transition-colors whitespace-nowrap ${
+                  className={`min-h-[30px] rounded-md px-2.5 py-0.5 text-[11px] font-bold transition-colors whitespace-nowrap sm:text-xs ${
                     active
                       ? 'bg-[#231f1a] text-[#faf4e6]'
-                      : 'border border-[#d1c0a0] bg-[#faf4e6] text-[#524636] hover:bg-[#ede2cc]'
+                      : 'border border-[#d6c6a8] bg-[#fdf9f0] text-[#5c4f3d] hover:bg-[#ede2cc]'
                   }`}
                 >
                   {tab.label}
@@ -314,7 +400,9 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                   const pos = idx + 1;
                   const topTier = getTopRankTier(pos);
                   const rankStyle = VICTORY_RANK_STYLES[entry.rank] ?? VICTORY_RANK_STYLES.C;
-                  const factionInfo = FACTIONS[entry.faction];
+                  const factionInfo = FACTIONS[entry.faction] ?? FACTIONS.shu;
+                  const scenarioInfo = getScenarioConfig(entry.scenario_id);
+                  const ambushInfo = FACTIONS[scenarioInfo.ambushFaction];
                   const formattedDate = formatHallOfFameDateTime(entry.created_at);
 
                   return (
@@ -381,7 +469,12 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                           </span>
                         </div>
 
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#594b3a]">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#594b3a]">
+                          {activeScenario === 'all' && (
+                            <span className="rounded border border-[#d6c4a0] bg-[#f3e7cf] px-1 py-0 text-[10px] font-semibold text-[#6a5535] whitespace-nowrap">
+                              {scenarioInfo.filterLabel}
+                            </span>
+                          )}
                           <span className="inline-flex items-center gap-1 font-medium whitespace-nowrap">
                             <span
                               className="inline-block h-2 w-2 rounded-[2px]"
@@ -396,11 +489,15 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                           <span className="tabular-nums whitespace-nowrap">{entry.turns}턴</span>
                           {entry.lubu_defeated && (
                             <span
-                              title="여포군 토벌 보너스 (+1,500)"
-                              className="inline-flex items-center gap-0.5 rounded bg-[#efe3f0] px-1.5 py-0.5 text-[10px] font-bold text-[#581c5c] whitespace-nowrap"
+                              title={`${scenarioInfo.ambushDefeatLabel} 보너스 (+1,500)`}
+                              className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap"
+                              style={{
+                                backgroundColor: ambushInfo.softBg,
+                                color: ambushInfo.darkColor,
+                              }}
                             >
                               <Flame className="h-2.5 w-2.5" aria-hidden="true" />
-                              여포 토벌
+                              {scenarioInfo.ambushDefeatLabel}
                             </span>
                           )}
                         </div>
@@ -438,7 +535,7 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                       <th className="py-2 px-2 whitespace-nowrap">세력</th>
                       <th className="py-2 px-2 text-center whitespace-nowrap">등급</th>
                       <th className="py-2 px-2 text-right whitespace-nowrap">턴</th>
-                      <th className="py-2 px-2 text-center whitespace-nowrap">여포</th>
+                      <th className="py-2 px-2 text-center whitespace-nowrap">토벌</th>
                       <th className="py-2 pl-2 text-right whitespace-nowrap">점수</th>
                     </tr>
                   </thead>
@@ -447,7 +544,9 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                       const pos = idx + 1;
                       const topTier = getTopRankTier(pos);
                       const rankStyle = VICTORY_RANK_STYLES[entry.rank] ?? VICTORY_RANK_STYLES.C;
-                      const factionInfo = FACTIONS[entry.faction];
+                      const factionInfo = FACTIONS[entry.faction] ?? FACTIONS.shu;
+                      const scenarioInfo = getScenarioConfig(entry.scenario_id);
+                      const ambushInfo = FACTIONS[scenarioInfo.ambushFaction];
                       const formattedDate = formatHallOfFameDateTime(entry.created_at);
 
                       return (
@@ -497,15 +596,22 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                                   {entry.nickname}
                                 </span>
                               </div>
-                              {formattedDate && (
-                                <time
-                                  dateTime={entry.created_at ?? undefined}
-                                  data-testid={`hof-time-${pos}`}
-                                  className="mt-0.5 block text-[11px] font-normal leading-tight text-[#7c6d58] tabular-nums whitespace-nowrap"
-                                >
-                                  {formattedDate}
-                                </time>
-                              )}
+                              <div className="mt-0.5 flex items-center gap-1.5">
+                                {activeScenario === 'all' && (
+                                  <span className="rounded border border-[#d6c4a0] bg-[#f3e7cf] px-1 py-0 text-[10px] font-semibold text-[#6a5535] whitespace-nowrap">
+                                    {scenarioInfo.filterLabel}
+                                  </span>
+                                )}
+                                {formattedDate && (
+                                  <time
+                                    dateTime={entry.created_at ?? undefined}
+                                    data-testid={`hof-time-${pos}`}
+                                    className="text-[11px] font-normal leading-tight text-[#7c6d58] tabular-nums whitespace-nowrap"
+                                  >
+                                    {formattedDate}
+                                  </time>
+                                )}
+                              </div>
                             </div>
                           </td>
                           <td className="py-2.5 px-2 align-middle whitespace-nowrap">
@@ -538,8 +644,12 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                           <td className="py-2.5 px-2 text-center align-middle whitespace-nowrap">
                             {entry.lubu_defeated ? (
                               <span
-                                title="여포군 토벌 보너스 (+1,500)"
-                                className="inline-flex items-center gap-0.5 rounded bg-[#efe3f0] px-1.5 py-0.5 text-[11px] font-bold text-[#581c5c]"
+                                title={`${scenarioInfo.ambushDefeatLabel} 보너스 (+1,500)`}
+                                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-bold"
+                                style={{
+                                  backgroundColor: ambushInfo.softBg,
+                                  color: ambushInfo.darkColor,
+                                }}
                               >
                                 <Flame className="h-3 w-3" aria-hidden="true" />
                                 토벌
@@ -564,7 +674,7 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
         {/* Footer */}
         <div className="flex items-center justify-between gap-3 border-t border-[#dfd0b3] bg-[#f3e8d2] px-4 py-3 sm:px-5">
           <p className="min-w-0 flex-1 text-[11px] leading-snug text-[#6a5b46]">
-            점수 = 기본(최대 10,000) + 여포 토벌(1,500) + 잔여 병력(최대 1,500)
+            점수 = 기본(최대 10,000) + 반란군 토벌(1,500) + 잔여 병력(최대 1,500)
           </p>
           <button
             type="button"

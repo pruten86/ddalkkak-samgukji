@@ -1,26 +1,47 @@
 import { ArrowLeft, Trophy } from 'lucide-react';
 import { FACTIONS, VICTORY_RANK_GUIDE_TEXT } from '../game/data';
-import type { PlayableFactionId } from '../game/types';
+import {
+  SCENARIO_ORDER,
+  getScenarioConfig,
+  getScenarioFactionStartSummary,
+} from '../game/scenarios';
+import type { PlayableFactionId, ScenarioId } from '../game/types';
 import { LordPortrait } from './LordPortrait';
 
 interface LobbyScreenProps {
+  selectedScenario: ScenarioId;
   selectedFaction: PlayableFactionId;
+  onSelectScenario: (scenarioId: ScenarioId) => void;
   onSelectFaction: (faction: PlayableFactionId) => void;
   onStart: () => void;
   onBackToSplash: () => void;
   onOpenHallOfFame: () => void;
 }
 
-const LOBBY_FACTION_ORDER: PlayableFactionId[] = ['wei', 'shu', 'wu'];
 const LOBBY_BG_SRC = '/src/assets/images/title_hanji_scroll_1795431115531.jpg';
 
+function getDisplayFactionOrder(scenarioId: ScenarioId): PlayableFactionId[] {
+  if (scenarioId === 'three_kingdoms') {
+    return ['wei', 'shu', 'wu'];
+  }
+  return [...getScenarioConfig(scenarioId).majorFactions];
+}
+
 export function LobbyScreen({
+  selectedScenario,
   selectedFaction,
+  onSelectScenario,
   onSelectFaction,
   onStart,
   onBackToSplash,
   onOpenHallOfFame,
 }: LobbyScreenProps) {
+  const scenario = getScenarioConfig(selectedScenario);
+  const factionOrder = getDisplayFactionOrder(selectedScenario);
+  const activeFaction = factionOrder.includes(selectedFaction)
+    ? selectedFaction
+    : scenario.defaultFaction;
+
   return (
     <main className="relative min-h-[100dvh] w-full overflow-hidden hanji-surface flex flex-col justify-between">
       {/* Subtle Hanji Ink-Wash Scroll Backdrop */}
@@ -60,7 +81,7 @@ export function LobbyScreen({
       <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center px-5 py-6 sm:px-10 lg:px-14">
         <div className="max-w-4xl">
           {/* Official Brand Lockup */}
-          <div className="mb-5 flex items-center gap-3.5">
+          <div className="mb-4 flex items-center gap-3.5">
             <svg
               viewBox="0 0 64 64"
               className="h-14 w-14 shrink-0 sm:h-16 sm:w-16"
@@ -112,11 +133,44 @@ export function LobbyScreen({
             </div>
           </div>
 
+          {/* Scenario Era Selector Tabs */}
+          <div className="mb-4">
+            <div
+              role="tablist"
+              aria-label="시대별 시나리오 선택"
+              data-testid="scenario-tablist"
+              className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-[#c8b592] bg-[#ece0c8]/92 p-1"
+            >
+              {SCENARIO_ORDER.map((sid) => {
+                const cfg = getScenarioConfig(sid);
+                const isActive = sid === selectedScenario;
+                return (
+                  <button
+                    key={sid}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    data-testid={`lobby-scenario-${sid}`}
+                    onClick={() => onSelectScenario(sid)}
+                    className={`min-h-[38px] rounded-md px-3 py-1.5 font-display text-xs font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap sm:px-3.5 sm:text-sm ${
+                      isActive
+                        ? 'bg-[#231f1a] text-[#faf3e3] shadow-xs'
+                        : 'text-[#4d4132] hover:bg-[#f7efe0] hover:text-[#1f1a14]'
+                    }`}
+                  >
+                    {cfg.tabLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Scenario Intro Copy */}
           <div
             data-testid="lobby-intro-copy"
-            className="mb-6 max-w-2xl space-y-0.5 text-sm leading-relaxed text-[#473d31] break-keep text-pretty sm:text-base"
+            className="mb-5 max-w-2xl space-y-0.5 text-sm leading-relaxed text-[#473d31] break-keep text-pretty sm:text-base"
           >
-            <p>위·촉·오 세 군웅 중 하나의 깃발을 들고 15개 성지를 통일하세요.</p>
+            <p>{scenario.description}</p>
             <p>
               천하를 평정하면{' '}
               <span className="whitespace-nowrap">명예의 전당에</span> 이름을 새길 수 있습니다.
@@ -126,13 +180,22 @@ export function LobbyScreen({
           {/* 3 Factions + Hall of Fame Card Grid */}
           <div className="mb-7 grid grid-cols-1 gap-3 lg:grid-cols-[1fr_220px]">
             <fieldset>
-              <legend className="mb-2.5 text-sm font-semibold text-[#3c3328]">
-                출정 세력 선택
-              </legend>
+              <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
+                <legend className="text-sm font-semibold text-[#3c3328]">
+                  출정 세력 선택
+                </legend>
+                <span
+                  data-testid="lobby-ambush-badge"
+                  className="inline-flex items-center rounded-full border border-[#d6c8ad]/80 bg-[#f6efe0]/85 px-2.5 py-0.5 text-[11px] font-medium text-[#5a4a3a]"
+                >
+                  돌발 변란: {scenario.ambushTitle} ({FACTIONS[scenario.ambushFaction].name})
+                </span>
+              </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                {LOBBY_FACTION_ORDER.map((fid) => {
+                {factionOrder.map((fid) => {
                   const f = FACTIONS[fid];
-                  const active = selectedFaction === fid;
+                  const active = activeFaction === fid;
+                  const startSummary = getScenarioFactionStartSummary(selectedScenario, fid);
                   return (
                     <button
                       key={fid}
@@ -174,13 +237,13 @@ export function LobbyScreen({
                           >
                             [{f.traitName}]
                           </p>
-                          <p className="mt-0.5 text-[11px] font-medium leading-snug text-[#4e4234]">
+                          <p className="mt-0.5 text-[11px] font-medium leading-snug text-[#4e4234] break-keep">
                             {f.traitSummary}
                           </p>
                         </div>
                       </div>
                       <p className="text-[11px] text-[#6a5d4b]">
-                        {f.startSummary}
+                        {startSummary}
                       </p>
                     </button>
                   );
@@ -229,9 +292,9 @@ export function LobbyScreen({
               data-start="true"
               onClick={onStart}
               className="inline-flex min-h-[48px] items-center justify-center gap-2.5 rounded-md px-8 py-3 font-display text-base font-bold text-[#faf5ea] shadow-md transition-transform duration-150 hover:brightness-110 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap"
-              style={{ backgroundColor: FACTIONS[selectedFaction].color }}
+              style={{ backgroundColor: FACTIONS[activeFaction].color }}
             >
-              <span>{FACTIONS[selectedFaction].ruler} 세력으로 출정하기</span>
+              <span>{FACTIONS[activeFaction].ruler} 세력으로 출정하기</span>
               <span aria-hidden="true">→</span>
             </button>
 

@@ -14,11 +14,16 @@ import { LobbyScreen } from './components/LobbyScreen';
 import { LordStatusBar } from './components/LordStatusBar';
 import { SplashScreen } from './components/SplashScreen';
 import { StrategyMap } from './components/StrategyMap';
-import { BASE_MAX_FIRE_USES, FACTIONS, MAX_AP, PLAYABLE_FACTIONS } from './game/data';
+import {
+  ALL_PLAYABLE_FACTIONS,
+  BASE_MAX_FIRE_USES,
+  FACTIONS,
+  MAX_AP,
+} from './game/data';
 import {
   applyEndOfRoundGrowth,
   canUseFireAttack,
-  checkLuBuAppearance,
+  checkAmbushAppearance,
   checkOutcome,
   countTerritories,
   countTotalTroops,
@@ -30,7 +35,7 @@ import {
   getFireApCost,
   getFireDamageRange,
   getOwnedCities,
-  hasDefeatedLuBu,
+  hasDefeatedAmbush,
   isMajorEliminationReward,
   planAiAction,
   reserveVictoryBonusAp,
@@ -42,6 +47,7 @@ import {
   type LordReactionTrigger,
   type PortraitEmotion,
 } from './game/portraits';
+import { getScenarioConfig, normalizeScenarioId } from './game/scenarios';
 import { sound } from './game/sound';
 import type {
   ChronicleEntry,
@@ -52,15 +58,50 @@ import type {
   MarchArrowEffect,
   MarchRatio,
   PlayableFactionId,
+  ScenarioId,
 } from './game/types';
 import type { HallOfFameEntry } from './lib/supabase';
 
 function createBootGameState(): GameState {
   if (typeof window === 'undefined') {
-    return createInitialGameState('shu', 'splash');
+    return createInitialGameState('shu', 'splash', 'three_kingdoms');
   }
   const params = new URLSearchParams(window.location.search);
-  return createInitialGameState('shu', params.get('autostart') === '1' ? 'playing' : 'splash');
+  const scenarioId = normalizeScenarioId(params.get('scenario'));
+  const scenario = getScenarioConfig(scenarioId);
+  const rawFaction = params.get('faction') as PlayableFactionId | null;
+  const faction =
+    rawFaction && ALL_PLAYABLE_FACTIONS.includes(rawFaction) && scenario.majorFactions.includes(rawFaction)
+      ? rawFaction
+      : scenario.defaultFaction;
+  const phase = params.get('autostart') === '1' ? 'playing' : 'splash';
+  const baseState = createInitialGameState(faction, phase, scenarioId);
+
+  if (phase === 'playing' && params.get('ambush') === '1') {
+    const ambush = scenario.ambushFaction;
+    const sampleCities: CityId[] =
+      ambush === 'yellow_turban'
+        ? ['xuchang', 'xiangyang']
+        : ambush === 'yuanshu'
+          ? ['hefei']
+          : ['ye'];
+    const cities = { ...baseState.cities };
+    for (const cid of sampleCities) {
+      cities[cid] = {
+        ...cities[cid],
+        owner: ambush,
+        troops: ambush === 'yellow_turban' ? 85 : 95,
+      };
+    }
+    return {
+      ...baseState,
+      cities,
+      lubuSpawned: true,
+      lubuTargetFaction: faction,
+    };
+  }
+
+  return baseState;
 }
 
 function uid(prefix: string): string {
@@ -256,14 +297,27 @@ export default function App() {
     setShowRules(false);
     setShowEndTurnConfirm(false);
     resetLordStatus(stateRef.current.playerFaction);
-    setState((prev) => createInitialGameState(prev.playerFaction, 'splash'));
+    setState((prev) => createInitialGameState(prev.playerFaction, 'splash', prev.scenarioId));
   }, [resetLordStatus]);
+
+  const handleSelectLobbyScenario = useCallback(
+    (scenarioId: ScenarioId) => {
+      sound.playClick();
+      const scenario = getScenarioConfig(scenarioId);
+      const nextFaction = scenario.majorFactions.includes(stateRef.current.playerFaction)
+        ? stateRef.current.playerFaction
+        : scenario.defaultFaction;
+      resetLordStatus(nextFaction);
+      setState((prev) => createInitialGameState(nextFaction, prev.phase, scenarioId));
+    },
+    [resetLordStatus]
+  );
 
   const handleSelectLobbyFaction = useCallback(
     (faction: PlayableFactionId) => {
       sound.playClick();
       resetLordStatus(faction);
-      setState((prev) => createInitialGameState(faction, prev.phase));
+      setState((prev) => createInitialGameState(faction, prev.phase, prev.scenarioId));
     },
     [resetLordStatus]
   );
@@ -280,7 +334,7 @@ export default function App() {
     setHasRegisteredHof(false);
     setRecentHofEntry(null);
     resetLordStatus(stateRef.current.playerFaction);
-    setState((prev) => createInitialGameState(prev.playerFaction, 'playing'));
+    setState((prev) => createInitialGameState(prev.playerFaction, 'playing', prev.scenarioId));
   }, [resetLordStatus]);
 
   const handleRestartSameFaction = useCallback(() => {
@@ -295,7 +349,7 @@ export default function App() {
     setHasRegisteredHof(false);
     setRecentHofEntry(null);
     resetLordStatus(stateRef.current.playerFaction);
-    setState((prev) => createInitialGameState(prev.playerFaction, 'playing'));
+    setState((prev) => createInitialGameState(prev.playerFaction, 'playing', prev.scenarioId));
   }, [resetLordStatus]);
 
   const handleReturnLobby = useCallback(() => {
@@ -309,7 +363,7 @@ export default function App() {
     setHasRegisteredHof(false);
     setRecentHofEntry(null);
     resetLordStatus(stateRef.current.playerFaction);
-    setState((prev) => createInitialGameState(prev.playerFaction, 'lobby'));
+    setState((prev) => createInitialGameState(prev.playerFaction, 'lobby', prev.scenarioId));
   }, [resetLordStatus]);
 
   const handleRecruit = useCallback(() => {
@@ -373,6 +427,7 @@ export default function App() {
 
       const selected = cur.selectedCityId ? cur.cities[cur.selectedCityId] : null;
       const target = cur.cities[targetId];
+      const scenario = getScenarioConfig(cur.scenarioId);
 
       // Execute March or Transport if in march mode & clicking a valid adjacent target
       if (
@@ -410,6 +465,7 @@ export default function App() {
 
         // Battle!
         const battle = res.battle!;
+        const finalCapturedTroops = battle.remainingTroops + (battle.plunderBonus ?? 0);
         sound.playClash();
         triggerShake();
         spawnArrow(selected.id, targetId, cur.playerFaction, res.sentTroops, 'attack');
@@ -417,12 +473,17 @@ export default function App() {
           targetId,
           battle.attackerWon ? 'capture' : 'clash',
           battle.attackerWon ? '점령!' : '격퇴됨',
-          battle.attackerWon ? FACTIONS[cur.playerFaction].color : '#a82921'
+          battle.attackerWon ? FACTIONS[cur.playerFaction].color : '#a82921',
+          1100,
+          battle.attackerWon && battle.plunderBonus
+            ? { subLabel: `약탈 +${battle.plunderBonus}` }
+            : undefined
         );
 
         const outcome = checkOutcome(res.cities, cur.playerFaction);
         const counts = countTerritories(res.cities);
-        const defeatedLuBuNow = cur.lubuDefeated || hasDefeatedLuBu(cur.lubuSpawned, res.cities);
+        const defeatedAmbushNow =
+          cur.lubuDefeated || hasDefeatedAmbush(cur.lubuSpawned, res.cities, scenario.ambushFaction);
         const eliminatedMajorFaction =
           battle.attackerWon &&
           isMajorEliminationReward(
@@ -435,11 +496,12 @@ export default function App() {
           ? formatEliminationRewardMessage(battle.defenderFaction)
           : null;
 
+        const plunderText = battle.plunderBonus ? ` · 폭정 약탈 +${battle.plunderBonus}` : '';
         const logEntry: ChronicleEntry = {
           id: uid('log'),
           turn: cur.turn,
           text: battle.attackerWon
-            ? `${selected.name}군(${res.sentTroops}명)이 ${target.name}을(를) 점령했습니다! (잔여 ${battle.remainingTroops})`
+            ? `${selected.name}군(${res.sentTroops}명)이 ${target.name}을(를) 점령했습니다! (잔여 ${finalCapturedTroops}${plunderText})`
             : `${target.name} 공격이 실패했습니다 (수비 잔여 ${battle.remainingTroops})`,
           faction: cur.playerFaction,
           highlight: 'battle',
@@ -452,14 +514,14 @@ export default function App() {
             turn: cur.turn,
             text: eliminationRewardText,
             faction: battle.defenderFaction,
-            highlight: battle.defenderFaction === 'lubu' ? 'lubu' : 'event',
+            highlight: battle.defenderFaction === scenario.ambushFaction ? 'lubu' : 'event',
           });
-        } else if (!cur.lubuDefeated && defeatedLuBuNow) {
+        } else if (!cur.lubuDefeated && defeatedAmbushNow) {
           extraLogs.unshift({
             id: uid('lubu-defeated'),
             turn: cur.turn,
-            text: '천하무쌍 여포군을 완전히 토벌했습니다! (+1,500점 보너스 확보)',
-            faction: 'lubu',
+            text: `${FACTIONS[scenario.ambushFaction].name}을(를) 완전히 토벌했습니다! (+1,500점 보너스 확보)`,
+            faction: scenario.ambushFaction,
             highlight: 'lubu',
           });
         }
@@ -467,7 +529,7 @@ export default function App() {
         if (battle.attackerWon) {
           triggerLordReaction(
             'victory',
-            !cur.lubuDefeated && defeatedLuBuNow ? 'lubu_defeated' : 'attack_win',
+            !cur.lubuDefeated && defeatedAmbushNow ? 'lubu_defeated' : 'attack_win',
             eliminationRewardText ? 2600 : 1500,
             eliminationRewardText ?? undefined
           );
@@ -479,7 +541,9 @@ export default function App() {
             attackerEmotion: 'victory',
             defenderEmotion: 'defeat',
             headline: `⚔️ ${target.name} 점령!`,
-            subline: `${FACTIONS[battle.attackerFaction].ruler} 승 · 잔여 ${battle.remainingTroops}명`,
+            subline: battle.plunderBonus
+              ? `${FACTIONS[battle.attackerFaction].ruler} 승 · 잔여 ${finalCapturedTroops}명 (약탈 +${battle.plunderBonus})`
+              : `${FACTIONS[battle.attackerFaction].ruler} 승 · 잔여 ${battle.remainingTroops}명`,
           });
         } else {
           triggerLordReaction('defeat', 'attack_lose', 1500);
@@ -507,7 +571,7 @@ export default function App() {
           nextTurnBonusAp: reserveVictoryBonusAp(prev.nextTurnBonusAp, eliminatedMajorFaction),
           selectedCityId: battle.attackerWon ? targetId : selected.id,
           commandMode: 'idle',
-          lubuDefeated: prev.lubuDefeated || defeatedLuBuNow,
+          lubuDefeated: prev.lubuDefeated || defeatedAmbushNow,
           chronicle: [...extraLogs, ...prev.chronicle].slice(0, 30),
           stats: {
             ...prev.stats,
@@ -643,6 +707,9 @@ export default function App() {
     sound.playDdalkkak();
 
     const runToken = ++aiAbortRef.current;
+    const scenario = getScenarioConfig(startSnap.scenarioId);
+    const ambushFaction = scenario.ambushFaction;
+
     setState((prev) => ({
       ...prev,
       commandMode: 'idle',
@@ -650,15 +717,15 @@ export default function App() {
     }));
 
     let workingCities = startSnap.cities;
-    let workingLubuDefeated = startSnap.lubuDefeated;
+    let workingAmbushDefeated = startSnap.lubuDefeated;
     const newLogs: ChronicleEntry[] = [];
     const currentTurn = startSnap.turn;
     const playerFaction = startSnap.playerFaction;
-    const lubuTargetFaction = startSnap.lubuTargetFaction;
+    const ambushTargetFaction = startSnap.lubuTargetFaction;
 
     const aiOrder: FactionId[] = [
-      ...PLAYABLE_FACTIONS.filter((f) => f !== playerFaction),
-      ...(startSnap.lubuSpawned ? (['lubu'] as FactionId[]) : []),
+      ...scenario.majorFactions.filter((f) => f !== playerFaction),
+      ...(startSnap.lubuSpawned ? [ambushFaction] : []),
     ];
 
     for (const aiFaction of aiOrder) {
@@ -670,7 +737,7 @@ export default function App() {
       for (let step = 0; step < MAX_AP; step++) {
         if (aiAbortRef.current !== runToken) return;
 
-        const plan = planAiAction(workingCities, aiFaction, lubuTargetFaction);
+        const plan = planAiAction(workingCities, aiFaction, ambushTargetFaction);
         if (!plan) break;
 
         if (plan.type === 'attack') {
@@ -683,13 +750,18 @@ export default function App() {
             if (aiAbortRef.current !== runToken) return;
 
             workingCities = res.cities;
-            if (!workingLubuDefeated && hasDefeatedLuBu(startSnap.lubuSpawned, workingCities)) {
-              workingLubuDefeated = true;
+            if (
+              !workingAmbushDefeated &&
+              hasDefeatedAmbush(startSnap.lubuSpawned, workingCities, ambushFaction)
+            ) {
+              workingAmbushDefeated = true;
             }
             sound.playClash();
-            if (aiFaction === 'lubu') {
+            if (aiFaction === ambushFaction) {
               triggerLubuReaction('attack', 1200);
             }
+            const capturedTroops =
+              res.battle.remainingTroops + (res.battle.plunderBonus ?? 0);
             if (res.battle.defenderFaction === playerFaction) {
               triggerShake();
               if (res.battle.attackerWon) {
@@ -702,7 +774,7 @@ export default function App() {
                   attackerEmotion: 'victory',
                   defenderEmotion: 'defeat',
                   headline: `⚔️ ${toName} 점령!`,
-                  subline: `${FACTIONS[aiFaction].ruler} 침공 · 잔여 ${res.battle.remainingTroops}명`,
+                  subline: `${FACTIONS[aiFaction].ruler} 침공 · 잔여 ${capturedTroops}명`,
                 });
               } else {
                 triggerLordReaction('defend', 'defend_win', 1500);
@@ -723,7 +795,10 @@ export default function App() {
               res.battle.attackerWon ? 'capture' : 'clash',
               res.battle.attackerWon ? `${FACTIONS[aiFaction].shortName} 점령` : '방어 성공',
               res.battle.attackerWon ? FACTIONS[aiFaction].color : '#594b3a',
-              950
+              950,
+              res.battle.attackerWon && res.battle.plunderBonus
+                ? { subLabel: `약탈 +${res.battle.plunderBonus}` }
+                : undefined
             );
             newLogs.unshift({
               id: uid('ailog'),
@@ -737,7 +812,7 @@ export default function App() {
             setState((prev) => ({
               ...prev,
               cities: workingCities,
-              lubuDefeated: workingLubuDefeated,
+              lubuDefeated: workingAmbushDefeated,
               chronicle: [newLogs[0], ...prev.chronicle].slice(0, 30),
             }));
             await delay(260);
@@ -765,7 +840,7 @@ export default function App() {
             ...prev,
             phase: 'defeat',
             cities: workingCities,
-            lubuDefeated: workingLubuDefeated,
+            lubuDefeated: workingAmbushDefeated,
             isAiTurn: false,
             activeAiFaction: null,
           }));
@@ -781,44 +856,72 @@ export default function App() {
     if (growth.luoyangBonusRecipient) {
       spawnBurst('luoyang', 'recruit', '+20 황성', '#b8860b', 1000);
     }
+    for (const cid of growth.yuanshaoBonusCities) {
+      if (cid !== 'luoyang') {
+        spawnBurst(cid, 'recruit', '+6 명문', FACTIONS.yuanshao.color, 900);
+      }
+    }
+    if (growth.yuanshuBonusCityId && growth.yuanshuBonusCityId !== 'luoyang') {
+      spawnBurst(growth.yuanshuBonusCityId, 'recruit', '+20 옥새', FACTIONS.yuanshu.color, 1000);
+    }
 
     const nextTurn = currentTurn + 1;
-    let nextLubuSpawned = startSnap.lubuSpawned;
-    let nextLubuTarget = startSnap.lubuTargetFaction;
+    let nextAmbushSpawned = startSnap.lubuSpawned;
+    let nextAmbushTarget = startSnap.lubuTargetFaction;
     let pendingEvent = null;
     let nextMaxFireUses = BASE_MAX_FIRE_USES;
     let nextFireBonusRate = 0;
     let eventBonusAp = 0;
     const turnStartLogs: ChronicleEntry[] = [];
 
-    const lubuCheck = checkLuBuAppearance(
+    const ambushCheck = checkAmbushAppearance(
       workingCities,
       nextTurn,
-      nextLubuSpawned,
-      playerFaction
+      nextAmbushSpawned,
+      playerFaction,
+      startSnap.scenarioId
     );
 
-    if (lubuCheck.triggered && lubuCheck.betrayedCityId && lubuCheck.eventModal) {
-      workingCities = lubuCheck.cities;
-      nextLubuSpawned = true;
-      nextLubuTarget = lubuCheck.victimFaction ?? null;
-      pendingEvent = lubuCheck.eventModal;
+    if (ambushCheck.triggered && ambushCheck.betrayedCityId && ambushCheck.eventModal) {
+      workingCities = ambushCheck.cities;
+      nextAmbushSpawned = true;
+      nextAmbushTarget = ambushCheck.victimFaction ?? null;
+      pendingEvent = ambushCheck.eventModal;
+
+      const spawnedFaction = ambushCheck.ambushFaction ?? ambushFaction;
+      const betrayedIds = ambushCheck.betrayedCityIds ?? [ambushCheck.betrayedCityId];
+      const burstTitle =
+        spawnedFaction === 'yellow_turban'
+          ? '황건 봉기!'
+          : spawnedFaction === 'yuanshu'
+            ? '원술 참칭!'
+            : '여포 출현!';
 
       sound.playLuBuAlert();
       triggerShake();
-      spawnBurst(lubuCheck.betrayedCityId, 'lubu', '여포 출현!', FACTIONS.lubu.color, 1600);
+      for (const bid of betrayedIds) {
+        spawnBurst(bid, 'lubu', burstTitle, FACTIONS[spawnedFaction].color, 1600);
+      }
       triggerLubuReaction('appear', 1800);
       triggerLordReaction('defend', 'lubu_spawn', 1800);
 
+      const betrayedNames = betrayedIds.map((id) => `「${workingCities[id].name}」`).join('·');
       turnStartLogs.push({
         id: uid('lubu-log'),
         turn: nextTurn,
-        text: `여포군이 「${workingCities[lubuCheck.betrayedCityId].name}」에서 반기를 들고 독립했습니다! (병력 ${lubuCheck.initialTroops})`,
-        faction: 'lubu',
+        text: `${FACTIONS[spawnedFaction].name}이 ${betrayedNames}에서 궐기했습니다! (${
+          betrayedIds.length > 1 ? `각 병력 ${ambushCheck.initialTroops}` : `병력 ${ambushCheck.initialTroops}`
+        })`,
+        faction: spawnedFaction,
         highlight: 'lubu',
       });
     } else if (nextTurn % 3 === 0) {
-      const ev = triggerThreeTurnEvent(workingCities, playerFaction);
+      const ev = triggerThreeTurnEvent(
+        workingCities,
+        playerFaction,
+        Math.random,
+        startSnap.scenarioId
+      );
       workingCities = ev.cities;
       pendingEvent = ev.eventModal;
       nextMaxFireUses = ev.maxFireUsesThisTurn;
@@ -873,9 +976,11 @@ export default function App() {
       fireBonusRateThisTurn: nextFireBonusRate,
       cities: workingCities,
       selectedCityId: nextSelected,
-      lubuSpawned: nextLubuSpawned,
-      lubuDefeated: workingLubuDefeated || hasDefeatedLuBu(nextLubuSpawned, workingCities),
-      lubuTargetFaction: nextLubuTarget,
+      lubuSpawned: nextAmbushSpawned,
+      lubuDefeated:
+        workingAmbushDefeated ||
+        hasDefeatedAmbush(nextAmbushSpawned, workingCities, ambushFaction),
+      lubuTargetFaction: nextAmbushTarget,
       isAiTurn: false,
       activeAiFaction: null,
       pendingEvent: finalOutcome ? null : pendingEvent,
@@ -957,6 +1062,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleRequestEndTurn, showEndTurnConfirm, showHallOfFame, showRules, toggleMute]);
 
+  const currentScenario = useMemo(() => getScenarioConfig(state.scenarioId), [state.scenarioId]);
   const counts = useMemo(() => countTerritories(state.cities), [state.cities]);
   const playerTotalTroops = useMemo(
     () => countTotalTroops(state.cities, state.playerFaction),
@@ -978,7 +1084,9 @@ export default function App() {
     return (
       <>
         <LobbyScreen
+          selectedScenario={state.scenarioId}
           selectedFaction={state.playerFaction}
+          onSelectScenario={handleSelectLobbyScenario}
           onSelectFaction={handleSelectLobbyFaction}
           onStart={handleStartGame}
           onBackToSplash={handleBackToSplash}
@@ -1000,99 +1108,105 @@ export default function App() {
   // Stage 3: Battlefield
   const playerInfo = FACTIONS[state.playerFaction];
   const selectedCity = state.selectedCityId ? state.cities[state.selectedCityId] : null;
+  const ambushFaction = currentScenario.ambushFaction;
 
   return (
     <div className="min-h-[100dvh] w-full hanji-surface flex flex-col">
       {/* Compact Game Top HUD Bar */}
       <header className="w-full bg-[#241e18] text-[#f5ecd8] px-3 py-2 sm:px-5">
-        <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-2 sm:gap-3">
-          {/* Left: Official Game Brand + Live Turn & AP Seals */}
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-            <button
-              type="button"
-              onClick={handleReturnLobby}
-              className="flex items-center gap-2 text-left hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5ecd8]"
+        <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-x-2 gap-y-1.5 sm:flex-nowrap sm:gap-3">
+          {/* Brand + Scenario Tag */}
+          <button
+            type="button"
+            onClick={handleReturnLobby}
+            className="order-1 flex min-w-0 items-center gap-1.5 text-left hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5ecd8] sm:gap-2"
+          >
+            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] bg-[#9e2a22] font-display text-sm font-black text-[#faf3e3]">
+              統
+            </span>
+            <span className="font-display text-base font-bold tracking-tight whitespace-nowrap sm:text-lg">
+              딸깍 삼국지
+            </span>
+            <span
+              data-testid="hud-scenario-name"
+              className="hidden rounded border border-[#5d4f3d] bg-[#332a21] px-2 py-0.5 text-[11px] font-semibold text-[#e6d5b2] md:inline whitespace-nowrap"
             >
-              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] bg-[#9e2a22] font-display text-sm font-black text-[#faf3e3]">
-                統
-              </span>
-              <span className="font-display text-base font-bold tracking-tight whitespace-nowrap sm:text-lg">
-                딸깍 삼국지
-              </span>
-              <span className="hidden text-xs text-[#cbbca3] md:inline whitespace-nowrap">
-                5분만에 천하통일
-              </span>
-            </button>
+              {currentScenario.name}
+            </span>
+            <span className="inline rounded border border-[#5d4f3d] bg-[#332a21] px-1.5 py-0.5 text-[10px] font-semibold text-[#e6d5b2] md:hidden whitespace-nowrap">
+              {currentScenario.filterLabel}
+            </span>
+          </button>
 
-            <div className="flex items-center gap-2.5 text-xs sm:gap-3 sm:text-sm">
+          {/* Live Turn & AP Seals — full second row on mobile, inline next to brand on desktop */}
+          <div className="order-3 flex w-full flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:order-2 sm:mr-auto sm:w-auto sm:gap-x-3 sm:text-sm">
+            <span
+              data-testid="hud-turn"
+              className="tabular-nums font-display font-bold text-[#f0d58c] whitespace-nowrap"
+            >
+              제 {state.turn}턴
+            </span>
+            <span aria-hidden="true" className="text-[#786a56]">
+              ·
+            </span>
+            <span className="tabular-nums font-medium text-[#e4d8c0] whitespace-nowrap">
+              {playerInfo.shortName} {counts[state.playerFaction]}/15
+            </span>
+            <span aria-hidden="true" className="text-[#786a56]">
+              ·
+            </span>
+
+            {/* Action Point (AP) Visual Seal Pips (gold-rimmed when victory +1 AP bonus is active) */}
+            <div
+              className={`flex items-center gap-1.5 whitespace-nowrap ${
+                state.victoryApBonusActive
+                  ? 'rounded-md border border-[#e3b94f] bg-[#3f3116] px-2 py-0.5 shadow-[0_0_8px_rgba(227,185,79,0.28)]'
+                  : ''
+              }`}
+              aria-label={`남은 행동력 ${state.ap}/${state.turnMaxAp}${state.victoryApBonusActive ? ' (승전 +1)' : ''}`}
+              data-testid="hud-ap"
+              data-victory-bonus={state.victoryApBonusActive ? 'true' : 'false'}
+            >
               <span
-                data-testid="hud-turn"
-                className="tabular-nums font-display font-bold text-[#f0d58c] whitespace-nowrap"
-              >
-                제 {state.turn}턴
-              </span>
-              <span aria-hidden="true" className="text-[#786a56]">
-                ·
-              </span>
-              <span className="tabular-nums font-medium text-[#e4d8c0] whitespace-nowrap">
-                {playerInfo.shortName} {counts[state.playerFaction]}/15
-              </span>
-              <span aria-hidden="true" className="hidden text-[#786a56] sm:inline">
-                ·
-              </span>
-
-              {/* Action Point (AP) Visual Seal Pips (gold-rimmed when victory +1 AP bonus is active) */}
-              <div
-                className={`flex items-center gap-1.5 whitespace-nowrap ${
-                  state.victoryApBonusActive
-                    ? 'rounded-md border border-[#e3b94f] bg-[#3f3116] px-2 py-0.5 shadow-[0_0_8px_rgba(227,185,79,0.28)]'
-                    : ''
+                className={`text-[11px] ${
+                  state.victoryApBonusActive ? 'font-bold text-[#f7dc88]' : 'text-[#cbbca3]'
                 }`}
-                aria-label={`남은 행동력 ${state.ap}/${state.turnMaxAp}${state.victoryApBonusActive ? ' (승전 +1)' : ''}`}
-                data-testid="hud-ap"
-                data-victory-bonus={state.victoryApBonusActive ? 'true' : 'false'}
               >
-                <span
-                  className={`text-[11px] ${
-                    state.victoryApBonusActive ? 'font-bold text-[#f7dc88]' : 'text-[#cbbca3]'
-                  }`}
-                >
-                  행동력
-                </span>
-                <div className="flex items-center gap-1">
-                  {Array.from({ length: Math.max(state.turnMaxAp, state.ap) }).map((_, idx) => {
-                    const filled = idx < state.ap;
-                    return (
-                      <span
-                        key={idx}
-                        className={`inline-block h-3.5 w-3.5 rounded-[3px] border transition-colors ${
-                          filled
-                            ? 'border-[#f7e09e] bg-[#d4a017]'
-                            : 'border-[#6b5e4c] bg-transparent'
-                        }`}
-                        aria-hidden="true"
-                      />
-                    );
-                  })}
-                </div>
-                <span
-                  className={`tabular-nums font-bold ${
-                    state.victoryApBonusActive ? 'text-[#fde68a]' : 'text-[#faf3e3]'
-                  }`}
-                >
-                  {state.ap}/{state.turnMaxAp}
-                </span>
-                {state.victoryApBonusActive && (
-                  <span className="text-[11px] font-bold text-[#f7dc88] whitespace-nowrap">
-                    · 승전 +1
-                  </span>
-                )}
+                행동력
+              </span>
+              <div className="flex items-center gap-1">
+                {Array.from({ length: Math.max(state.turnMaxAp, state.ap) }).map((_, idx) => {
+                  const filled = idx < state.ap;
+                  return (
+                    <span
+                      key={idx}
+                      className={`inline-block h-3.5 w-3.5 rounded-[3px] border transition-colors ${
+                        filled
+                          ? 'border-[#f7e09e] bg-[#d4a017]'
+                          : 'border-[#6b5e4c] bg-transparent'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  );
+                })}
               </div>
+              <span
+                className={`tabular-nums font-bold ${
+                  state.victoryApBonusActive ? 'text-[#fde68a]' : 'text-[#faf3e3]'
+                }`}
+              >
+                {state.ap}/{state.turnMaxAp}
+              </span>
+              {state.victoryApBonusActive && (
+                <span className="text-[11px] font-bold text-[#f7dc88] whitespace-nowrap">
+                  · 승전 +1
+                </span>
+              )}
             </div>
           </div>
 
           {/* Right: Hall of Fame + Compact Utility Icon Buttons */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-3">
             <button
               type="button"
               onClick={() => {
@@ -1145,20 +1259,23 @@ export default function App() {
 
       {/* Independent Faction Legend Bar — Strictly OUTSIDE & ABOVE the SVG map */}
       <LegendBar
+        scenarioId={state.scenarioId}
         counts={counts}
         luoyang={state.cities.luoyang}
         lubuSpawned={state.lubuSpawned}
         playerFaction={state.playerFaction}
       />
 
-      {/* Slim Lord Portrait & Speech Bubble Bar (+ Active Lu Bu Alert Badge) — Outside SVG map */}
+      {/* Slim Lord Portrait & Speech Bubble Bar (+ Active Ambush Alert Badge) — Outside SVG map */}
       <LordStatusBar
         playerFaction={state.playerFaction}
         lordEmotion={lordEmotion}
         lordLine={lordLine}
-        lubuAlive={state.lubuSpawned && counts.lubu > 0}
-        lubuCityCount={counts.lubu}
+        lubuAlive={state.lubuSpawned && counts[ambushFaction] > 0}
+        lubuCityCount={counts[ambushFaction]}
         lubuEmotion={lubuEmotion}
+        ambushFaction={ambushFaction}
+        ambushStatusLabel={currentScenario.ambushStatusLabel}
         fireApCost={nextFireApCost}
         southeastWindActive={southeastWindActive}
         remainingFireUses={remainingFireUses}
@@ -1224,7 +1341,7 @@ export default function App() {
         />
       )}
 
-      {/* Event Modal (3-Turn Events & Lu Bu Appearance Warning) */}
+      {/* Event Modal (3-Turn Events & Scenario Ambush Warning) */}
       {state.pendingEvent && (
         <EventModal
           event={state.pendingEvent}
@@ -1235,6 +1352,7 @@ export default function App() {
       {/* Victory / Defeat Settlement Modal */}
       {(state.phase === 'victory' || state.phase === 'defeat') && (
         <SettlementModal
+          scenarioId={state.scenarioId}
           outcome={state.phase}
           turn={state.turn}
           playerFaction={state.playerFaction}
@@ -1262,7 +1380,12 @@ export default function App() {
       )}
 
       {/* Rules Reference Modal */}
-      {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+      {showRules && (
+        <RulesModal
+          scenarioId={state.scenarioId}
+          onClose={() => setShowRules(false)}
+        />
+      )}
     </div>
   );
 }
