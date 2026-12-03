@@ -13,10 +13,17 @@ import {
   INITIAL_CITIES,
   LUOYANG_DEFENSE_BONUS,
   LUOYANG_TURN_BONUS,
+  LUXUN_AI_DEFENSE_BONUS,
+  LUXUN_FIRED_CITY_ATTACK_BONUS,
+  LUXUN_FIRE_GREAT_LOSS_RATE,
+  LUXUN_FIRE_GREAT_THRESHOLD,
+  LUXUN_FIRE_NORMAL_LOSS_RATE,
   MAX_AP,
+  MENGHUO_FIRE_VULNERABILITY_MULT,
   MIN_GARRISON_TROOPS,
   NEUTRAL_REPLENISH_TROOPS,
   NEUTRAL_TROOP_CAP,
+  SIMAYI_WIN_LOSS_REDUCTION,
   SOUTHEAST_WIND_FIRE_BONUS,
   SOUTHEAST_WIND_MAX_FIRE_USES,
   SUNJIAN_MIN_GARRISON_TROOPS,
@@ -61,7 +68,7 @@ export function createInitialCities(
       owner: override ? override.owner : 'neutral',
       troops: override ? override.troops : (def.neutralTroops ?? def.initialTroops),
       adjacent: [...def.adjacent],
-      isImperial: Boolean(def.isImperial),
+      isImperial: scenario.capitalCityIds.includes(def.id),
     };
   }
   return cities;
@@ -110,6 +117,8 @@ export function createInitialGameState(
     fireUsesThisTurn: 0,
     maxFireUsesThisTurn: BASE_MAX_FIRE_USES,
     fireBonusRateThisTurn: 0,
+    freeTransportUsedThisTurn: false,
+    firedCitiesThisTurn: [],
     cities,
     selectedCityId: startCity,
     commandMode: 'idle',
@@ -138,16 +147,37 @@ export function createInitialGameState(
   };
 }
 
+export interface CombatContextOptions {
+  playerFaction?: PlayableFactionId;
+  firedCitiesThisTurn?: readonly CityId[];
+  scenarioId?: ScenarioId;
+}
+
 export function getRecruitAmount(faction: FactionId): number {
   return Math.round(BASE_RECRUIT_TROOPS * FACTIONS[faction].recruitMult);
 }
 
-export function getAttackMultiplier(faction: FactionId): number {
-  return FACTIONS[faction].attackMult;
+export function getAttackMultiplier(
+  faction: FactionId,
+  options?: { targetFiredThisTurn?: boolean }
+): number {
+  const base = FACTIONS[faction].attackMult;
+  if (faction === 'luxun' && options?.targetFiredThisTurn) {
+    return Number((base + LUXUN_FIRED_CITY_ATTACK_BONUS).toFixed(4));
+  }
+  return base;
 }
 
-export function getDefenseMultiplier(faction: FactionId, isImperial: boolean): number {
-  return FACTIONS[faction].defenseMult + (isImperial ? LUOYANG_DEFENSE_BONUS : 0);
+export function getDefenseMultiplier(
+  faction: FactionId,
+  isImperial: boolean,
+  isAiControlled = false,
+  capitalDefenseBonus = LUOYANG_DEFENSE_BONUS
+): number {
+  const aiBonus = faction === 'luxun' && isAiControlled ? LUXUN_AI_DEFENSE_BONUS : 0;
+  return Number(
+    (FACTIONS[faction].defenseMult + (isImperial ? capitalDefenseBonus : 0) + aiBonus).toFixed(4)
+  );
 }
 
 export function getMinGarrisonTroops(faction?: FactionId): number {
@@ -155,9 +185,37 @@ export function getMinGarrisonTroops(faction?: FactionId): number {
 }
 
 /**
+ * Returns the AP cost of transporting troops to an adjacent allied city.
+ * Zhuge Liang's [목우] passive makes the first allied transport each turn cost 0 AP.
+ */
+export function getTransportApCost(
+  faction: FactionId,
+  freeTransportUsedThisTurn: boolean
+): number {
+  return faction === 'zhugeliang' && !freeTransportUsedThisTurn ? 0 : 1;
+}
+
+/**
+ * Checks whether the player currently has Zhuge Liang's 0 AP first allied transport
+ * ready from the selected city (requires troops > minGarrison and at least 1 adjacent ally).
+ */
+export function canUseFreeTransport(
+  faction: FactionId,
+  freeTransportUsedThisTurn: boolean,
+  cities: Record<CityId, CityState>,
+  selectedCityId: CityId | null
+): boolean {
+  if (faction !== 'zhugeliang' || freeTransportUsedThisTurn || !selectedCityId) return false;
+  const city = cities[selectedCityId];
+  if (!city || city.owner !== faction) return false;
+  if (city.troops <= getMinGarrisonTroops(faction)) return false;
+  return city.adjacent.some((adjId) => cities[adjId]?.owner === faction);
+}
+
+/**
  * Returns the AP cost of the next fire attack for the given faction.
  * Wu's first fire attack each turn (fireUsesThisTurn === 0) costs 0 AP; subsequent uses cost 1 AP.
- * All other factions (including Sun Ce and Sun Jian) pay 1 AP.
+ * All other factions (including Lu Xun, Sun Ce, and Sun Jian) pay 1 AP.
  */
 export function getFireApCost(faction: FactionId, fireUsesThisTurn: number): number {
   return faction === 'wu' && fireUsesThisTurn === 0 ? 0 : 1;
@@ -179,23 +237,37 @@ export function canUseFireAttack(
 /**
  * Computes effective baseline fire attack troop loss rate (0.30 base + bonus rate such as 0.10 Southeast Wind = 0.40).
  */
-export function getFireLossRate(_faction: FactionId, fireBonusRate = 0): number {
+export function getFireLossRate(faction: FactionId, fireBonusRate = 0): number {
   const bonus = Math.max(0, fireBonusRate);
-  return Math.min(0.8, Number((BASE_FIRE_LOSS_RATE + bonus).toFixed(2)));
+  const base = faction === 'luxun' ? LUXUN_FIRE_NORMAL_LOSS_RATE : BASE_FIRE_LOSS_RATE;
+  return Math.min(0.8, Number((base + bonus).toFixed(2)));
 }
 
 /**
  * Returns the min/max damage range for fire attacks on the current turn.
- * - Normal turn: 20% ~ 30% (minor 20%, normal 30%; great fire excluded)
- * - Southeast Wind turn (fireBonusRate > 0): 40% ~ 55% (minor excluded; normal 40%, great 55%)
+ * - Lu Xun [이릉]: normal turn 35% ~ 50% (normal 35%, great 50%); Southeast Wind 45% ~ 60%
+ * - Standard factions: normal turn 20% ~ 30% (minor 20%, normal 30%); Southeast Wind 40% ~ 55%
  */
-export function getFireDamageRange(fireBonusRate = 0): {
+export function getFireDamageRange(
+  fireBonusRate = 0,
+  attackerFaction?: FactionId
+): {
   minRate: number;
   maxRate: number;
   minPct: number;
   maxPct: number;
 } {
   const bonus = Math.max(0, fireBonusRate);
+  if (attackerFaction === 'luxun') {
+    const minRate = Math.min(0.8, Number((LUXUN_FIRE_NORMAL_LOSS_RATE + bonus).toFixed(2)));
+    const maxRate = Math.min(0.8, Number((LUXUN_FIRE_GREAT_LOSS_RATE + bonus).toFixed(2)));
+    return {
+      minRate,
+      maxRate,
+      minPct: Math.round(minRate * 100),
+      maxPct: Math.round(maxRate * 100),
+    };
+  }
   if (bonus > 0) {
     const minRate = Math.min(0.8, Number((FIRE_NORMAL_LOSS_RATE + bonus).toFixed(2)));
     const maxRate = Math.min(0.8, Number((FIRE_GREAT_LOSS_RATE + bonus).toFixed(2)));
@@ -216,18 +288,34 @@ export function getFireDamageRange(fireBonusRate = 0): {
 
 /**
  * Rolls a fire attack outcome:
- * - Normal turn: minor (30% -> 20%), normal (70% -> 30%), great (0% — excluded)
- * - Southeast Wind (fireBonusRate > 0): minor (0% — excluded), normal (70% -> 40%), great (30% -> 55%)
+ * - Lu Xun [이릉]: no minor; normal (70% -> 35%, wind 45%), great (30% -> 50%, wind 60%)
+ * - Standard factions:
+ *   * Normal turn: minor (30% -> 20%), normal (70% -> 30%), great (0% — excluded)
+ *   * Southeast Wind (fireBonusRate > 0): minor (0% — excluded), normal (70% -> 40%), great (30% -> 55%)
  */
 export function rollFireOutcome(
   fireBonusRate = 0,
-  rng: RngFn = Math.random
+  rng: RngFn = Math.random,
+  attackerFaction?: FactionId
 ): {
   grade: FireResultGrade;
   lossRate: number;
 } {
   const bonus = Math.max(0, fireBonusRate);
   const roll = rng();
+
+  if (attackerFaction === 'luxun') {
+    if (roll < LUXUN_FIRE_GREAT_THRESHOLD) {
+      return {
+        grade: 'normal',
+        lossRate: Math.min(0.8, Number((LUXUN_FIRE_NORMAL_LOSS_RATE + bonus).toFixed(2))),
+      };
+    }
+    return {
+      grade: 'great',
+      lossRate: Math.min(0.8, Number((LUXUN_FIRE_GREAT_LOSS_RATE + bonus).toFixed(2))),
+    };
+  }
 
   if (bonus > 0) {
     if (roll < FIRE_WIND_GREAT_THRESHOLD) {
@@ -269,13 +357,23 @@ export function getSendTroops(
 export function getExpectedPowerRatio(
   attackerFaction: FactionId,
   sendTroops: number,
-  defenderCity: CityState
+  defenderCity: CityState,
+  options?: CombatContextOptions
 ): number {
   if (sendTroops <= 0) return 0;
-  const expectedAtk = sendTroops * getAttackMultiplier(attackerFaction);
+  const targetFiredThisTurn = Boolean(options?.firedCitiesThisTurn?.includes(defenderCity.id));
+  const isDefenderAi =
+    options?.playerFaction !== undefined && defenderCity.owner !== options.playerFaction;
+  const scenario = options?.scenarioId ? getScenarioConfig(options.scenarioId) : null;
+  const isCapital = scenario
+    ? scenario.capitalCityIds.includes(defenderCity.id)
+    : defenderCity.isImperial;
+  const capitalDefenseBonus = scenario ? scenario.capitalDefenseBonus : LUOYANG_DEFENSE_BONUS;
+  const expectedAtk = sendTroops * getAttackMultiplier(attackerFaction, { targetFiredThisTurn });
   const expectedDef = Math.max(
     1,
-    defenderCity.troops * getDefenseMultiplier(defenderCity.owner, defenderCity.isImperial)
+    defenderCity.troops *
+      getDefenseMultiplier(defenderCity.owner, isCapital, isDefenderAi, capitalDefenseBonus)
   );
   return expectedAtk / expectedDef;
 }
@@ -283,10 +381,11 @@ export function getExpectedPowerRatio(
 export function getCombatForecast(
   sourceCity: CityState,
   targetCity: CityState,
-  ratio: MarchRatio
+  ratio: MarchRatio,
+  options?: CombatContextOptions
 ): ForecastLevel {
   const sendTroops = getSendTroops(sourceCity.troops, ratio, sourceCity.owner);
-  const powerRatio = getExpectedPowerRatio(sourceCity.owner, sendTroops, targetCity);
+  const powerRatio = getExpectedPowerRatio(sourceCity.owner, sendTroops, targetCity, options);
   if (powerRatio >= 1.15) return '우세';
   if (powerRatio >= 0.88) return '박빙';
   return '열세';
@@ -297,19 +396,43 @@ export function resolveCombat(
   attackerFaction: FactionId,
   sendTroops: number,
   defenderCity: CityState,
-  rng: RngFn = Math.random
+  rng: RngFn = Math.random,
+  options?: CombatContextOptions
 ): BattleResult {
   const randomFactor = 0.95 + rng() * 0.1;
-  const attackPower = sendTroops * getAttackMultiplier(attackerFaction) * randomFactor;
+  const targetFiredThisTurn = Boolean(options?.firedCitiesThisTurn?.includes(defenderCity.id));
+  const fireBonusApplied = attackerFaction === 'luxun' && targetFiredThisTurn;
+  const isDefenderAi =
+    options?.playerFaction !== undefined && defenderCity.owner !== options.playerFaction;
+  const scenario = options?.scenarioId ? getScenarioConfig(options.scenarioId) : null;
+  const isCapital = scenario
+    ? scenario.capitalCityIds.includes(defenderCity.id)
+    : defenderCity.isImperial;
+  const capitalDefenseBonus = scenario ? scenario.capitalDefenseBonus : LUOYANG_DEFENSE_BONUS;
+  const attackPower =
+    sendTroops * getAttackMultiplier(attackerFaction, { targetFiredThisTurn }) * randomFactor;
   const defensePower =
-    defenderCity.troops * getDefenseMultiplier(defenderCity.owner, defenderCity.isImperial);
+    defenderCity.troops *
+    getDefenseMultiplier(defenderCity.owner, isCapital, isDefenderAi, capitalDefenseBonus);
 
   const attackerWon = attackPower > defensePower;
   let remainingTroops: number;
+  let lossSaved: number | undefined;
 
   if (attackerWon) {
     const ratioLeft = (attackPower - defensePower) / Math.max(attackPower, 0.0001);
-    remainingTroops = Math.max(1, Math.round(sendTroops * ratioLeft));
+    const baseRemaining = Math.max(1, Math.round(sendTroops * ratioLeft));
+    if (attackerFaction === 'simayi') {
+      const baseLosses = Math.max(0, sendTroops - baseRemaining);
+      const reducedLosses = Math.round(baseLosses * (1 - SIMAYI_WIN_LOSS_REDUCTION));
+      remainingTroops = Math.min(sendTroops, Math.max(1, sendTroops - reducedLosses));
+      const saved = remainingTroops - baseRemaining;
+      if (saved > 0) {
+        lossSaved = saved;
+      }
+    } else {
+      remainingTroops = baseRemaining;
+    }
   } else {
     const ratioLeft = (defensePower - attackPower) / Math.max(defensePower, 0.0001);
     remainingTroops = Math.max(1, Math.round(defenderCity.troops * ratioLeft));
@@ -326,6 +449,8 @@ export function resolveCombat(
     defensePower,
     attackerWon,
     remainingTroops,
+    ...(lossSaved ? { lossSaved } : {}),
+    ...(fireBonusApplied ? { fireBonusApplied: true } : {}),
   };
 }
 
@@ -345,7 +470,8 @@ export function executeMarchOrTransport(
   fromId: CityId,
   toId: CityId,
   ratio: MarchRatio,
-  rng: RngFn = Math.random
+  rng: RngFn = Math.random,
+  options?: CombatContextOptions
 ): {
   cities: Record<CityId, CityState>;
   kind: 'transport' | 'battle';
@@ -372,7 +498,7 @@ export function executeMarchOrTransport(
     };
   }
 
-  const battle = resolveCombat(fromId, source.owner, sentTroops, target, rng);
+  const battle = resolveCombat(fromId, source.owner, sentTroops, target, rng, options);
 
   if (battle.attackerWon) {
     const plunderBonus = source.owner === 'dongzhuo' ? DONGZHUO_PLUNDER_TROOPS : 0;
@@ -404,6 +530,7 @@ export function executeFireAttack(
   troopsLost: number;
   lossRate: number;
   grade: FireResultGrade;
+  vineArmorAmplified: boolean;
 } | null {
   const source = cities[fromId];
   const target = cities[toId];
@@ -412,7 +539,11 @@ export function executeFireAttack(
   if (source.owner === target.owner) return null;
 
   const next = cloneCities(cities);
-  const { grade, lossRate } = rollFireOutcome(fireBonusRate, rng);
+  const { grade, lossRate: baseLossRate } = rollFireOutcome(fireBonusRate, rng, source.owner);
+  const vineArmorAmplified = target.owner === 'menghuo';
+  const lossRate = vineArmorAmplified
+    ? Math.min(0.8, Number((baseLossRate * MENGHUO_FIRE_VULNERABILITY_MULT).toFixed(4)))
+    : baseLossRate;
   const rawLoss = Math.max(1, Math.round(target.troops * lossRate));
   const actualRemaining = Math.max(1, target.troops - rawLoss);
   const troopsLost = target.troops - actualRemaining;
@@ -423,6 +554,7 @@ export function executeFireAttack(
     troopsLost,
     lossRate,
     grade,
+    vineArmorAmplified,
   };
 }
 
@@ -435,10 +567,14 @@ export function countTerritories(cities: Record<CityId, CityState>): Record<Fact
     yuanshao: 0,
     sunjian: 0,
     sunce: 0,
+    zhugeliang: 0,
+    simayi: 0,
+    luxun: 0,
     neutral: 0,
     lubu: 0,
     yellow_turban: 0,
     yuanshu: 0,
+    menghuo: 0,
   };
   for (const id of ALL_CITY_IDS) {
     counts[cities[id].owner] += 1;
@@ -460,14 +596,20 @@ export function getOwnedCities(cities: Record<CityId, CityState>, faction: Facti
   return ALL_CITY_IDS.map((id) => cities[id]).filter((c) => c.owner === faction);
 }
 
-export function applyEndOfRoundGrowth(cities: Record<CityId, CityState>): {
+export function applyEndOfRoundGrowth(
+  cities: Record<CityId, CityState>,
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID
+): {
   cities: Record<CityId, CityState>;
   luoyangBonusRecipient: FactionId | null;
+  capitalBonusCities: Array<{ cityId: CityId; owner: FactionId; amount: number }>;
   yuanshaoBonusCities: CityId[];
   yuanshuBonusCityId: CityId | null;
 } {
+  const scenario = getScenarioConfig(scenarioId);
   const next = cloneCities(cities);
   let luoyangBonusRecipient: FactionId | null = null;
+  const capitalBonusCities: Array<{ cityId: CityId; owner: FactionId; amount: number }> = [];
   const yuanshaoBonusCities: CityId[] = [];
   let yuanshuBestCity: CityState | null = null;
 
@@ -478,9 +620,16 @@ export function applyEndOfRoundGrowth(cities: Record<CityId, CityState>): {
         city.troops = Math.min(NEUTRAL_TROOP_CAP, city.troops + NEUTRAL_REPLENISH_TROOPS);
       }
     }
-    if (city.isImperial && city.owner !== 'neutral') {
-      city.troops += LUOYANG_TURN_BONUS;
-      luoyangBonusRecipient = city.owner;
+    if (scenario.capitalCityIds.includes(id) && city.owner !== 'neutral') {
+      city.troops += scenario.capitalSupplyPerTurn;
+      capitalBonusCities.push({
+        cityId: id,
+        owner: city.owner,
+        amount: scenario.capitalSupplyPerTurn,
+      });
+      if (id === 'luoyang') {
+        luoyangBonusRecipient = city.owner;
+      }
     }
     if (city.owner === 'yuanshao') {
       city.troops += YUANSHAO_TURN_CITY_BONUS;
@@ -502,6 +651,7 @@ export function applyEndOfRoundGrowth(cities: Record<CityId, CityState>): {
   return {
     cities: next,
     luoyangBonusRecipient,
+    capitalBonusCities,
     yuanshaoBonusCities,
     yuanshuBonusCityId,
   };
@@ -679,6 +829,68 @@ export function checkAmbushAppearance(
     };
   }
 
+  if (ambushFaction === 'menghuo') {
+    // Strictly exclude all scenario capitals (chengdu, xuchang, jianye) from Meng Huo spawning.
+    const nonCapitalLeaderCities = leaderCities.filter(
+      (city) => !scenario.capitalCityIds.includes(city.id)
+    );
+    if (nonCapitalLeaderCities.length === 0) {
+      // Defer rebellion if leader holds only capital cities; never spawn on a capital.
+      return { triggered: false, cities };
+    }
+    const nonCapRearCities = nonCapitalLeaderCities
+      .filter((city) => city.adjacent.every((adjId) => cities[adjId].owner === leader.faction))
+      .sort((a, b) => a.troops - b.troops);
+    const nonCapFrontCities = nonCapitalLeaderCities
+      .filter((city) => !nonCapRearCities.some((r) => r.id === city.id))
+      .sort((a, b) => a.troops - b.troops);
+    const menghuoBetrayedCity =
+      nonCapRearCities.length > 0 ? nonCapRearCities[0] : nonCapFrontCities[0];
+
+    const initialTroops = Math.max(90, Math.round(avgLeaderTroops * 1.35));
+    next[menghuoBetrayedCity.id].owner = 'menghuo';
+    next[menghuoBetrayedCity.id].troops = initialTroops;
+
+    const eventModal: GameEventModalData = victimIsPlayer
+      ? {
+          type: 'lubu_appearance',
+          title: '남만왕 맹획의 봉기! 무적 등갑군 출현',
+          subtitle: `후방 거점 「${menghuoBetrayedCity.name}」 독립`,
+          description: `아군의 배후를 노린 남만왕 맹획이 등갑군을 이끌고 「${menghuoBetrayedCity.name}」에서 봉기했습니다! 철벽같은 등갑 방어를 갖췄으나 불길에는 치명적으로 취약합니다.`,
+          effectSummary: `${menghuoBetrayedCity.name} 남만군 독립 (병력 ${initialTroops}) · 등갑 [방어 +35% / 공격 +15% / 화공 피해 1.5배]`,
+          accentColor: FACTIONS.menghuo.color,
+          isLuBu: true,
+          ambushFaction: 'menghuo',
+          victimIsPlayer: true,
+          targetCityId: menghuoBetrayedCity.id,
+          targetCityIds: [menghuoBetrayedCity.id],
+        }
+      : {
+          type: 'lubu_appearance',
+          title: '천하대란! 남만왕 맹획의 봉기',
+          subtitle: `${leaderName} 후방 「${menghuoBetrayedCity.name}」 봉기`,
+          description: `등갑군을 앞세운 남만왕 맹획이 선두 ${leaderName}의 후방 「${menghuoBetrayedCity.name}」을(를) 점거하고 봉기했습니다! 등갑군의 철벽 방어에 선두 세력이 흔들립니다.`,
+          effectSummary: `${menghuoBetrayedCity.name} 남만군 독립 (병력 ${initialTroops}) · 남만군이 ${leaderName}을(를) 최우선 공격`,
+          accentColor: FACTIONS.menghuo.color,
+          isLuBu: true,
+          ambushFaction: 'menghuo',
+          victimIsPlayer: false,
+          targetCityId: menghuoBetrayedCity.id,
+          targetCityIds: [menghuoBetrayedCity.id],
+        };
+
+    return {
+      triggered: true,
+      cities: next,
+      ambushFaction: 'menghuo',
+      betrayedCityId: menghuoBetrayedCity.id,
+      betrayedCityIds: [menghuoBetrayedCity.id],
+      victimFaction: leader.faction,
+      initialTroops,
+      eventModal,
+    };
+  }
+
   // Default: Lu Bu ('lubu') in 208 Three Kingdoms
   const initialTroops = Math.round(Math.max(95, avgLeaderTroops * 1.45));
   next[betrayedCity.id].owner = 'lubu';
@@ -779,8 +991,8 @@ export function triggerThreeTurnEvent(
   }
 
   if (roll === 1) {
-    // 적벽의 동남풍: AP +1, maxFireUsesThisTurn = 2, 소규모 제외 + 각 +10%p (40% 성공 / 55% 대화재)
-    const range = getFireDamageRange(SOUTHEAST_WIND_FIRE_BONUS);
+    // 적벽의 동남풍: AP +1, maxFireUsesThisTurn = 2, 소규모 제외 + 각 +10%p (기본 40%/55%, 육손 45%/60%)
+    const range = getFireDamageRange(SOUTHEAST_WIND_FIRE_BONUS, playerFaction);
     return {
       cities: next,
       bonusAp: 1,
@@ -790,8 +1002,7 @@ export function triggerThreeTurnEvent(
         type: 'southeast_wind',
         title: '적벽의 동남풍',
         subtitle: '3턴 주기 돌발 사건',
-        description:
-          '순풍이 불어옵니다! 이번 턴 행동력 +1, 화공 2회 사용 가능! 소규모 판정이 제외되어 성공(-40%) 또는 대화재(-55%)가 발동합니다!',
+        description: `순풍이 불어옵니다! 이번 턴 행동력 +1, 화공 2회 사용 가능! 소규모 판정이 제외되어 성공(-${range.minPct}%) 또는 대화재(-${range.maxPct}%)가 발동합니다!`,
         effectSummary:
           playerFaction === 'wu'
             ? `행동력 +1 · 화공 2회 (1타 0 AP / 2타 1 AP) · 피해 -${range.minPct}~${range.maxPct}%`
@@ -903,19 +1114,25 @@ export type AiActionPlan =
 export function planAiAction(
   cities: Record<CityId, CityState>,
   aiFaction: FactionId,
-  ambushTargetFaction: PlayableFactionId | null
+  ambushTargetFaction: PlayableFactionId | null,
+  playerFaction?: PlayableFactionId,
+  scenarioId?: ScenarioId
 ): AiActionPlan | null {
   const owned = getOwnedCities(cities, aiFaction);
   if (owned.length === 0) return null;
 
+  const scenario = scenarioId ? getScenarioConfig(scenarioId) : null;
   const isAmbush =
-    aiFaction === 'lubu' || aiFaction === 'yellow_turban' || aiFaction === 'yuanshu';
+    aiFaction === 'lubu' ||
+    aiFaction === 'yellow_turban' ||
+    aiFaction === 'yuanshu' ||
+    aiFaction === 'menghuo';
   const minPowerRatio =
     aiFaction === 'lubu'
       ? 0.9
       : aiFaction === 'yellow_turban'
         ? 0.95
-        : aiFaction === 'yuanshu'
+        : aiFaction === 'yuanshu' || aiFaction === 'menghuo'
           ? 1.0
           : 1.12;
   const marchRatio: MarchRatio = 0.8;
@@ -932,11 +1149,19 @@ export function planAiAction(
       const target = cities[adjId];
       if (target.owner === aiFaction) continue;
 
-      const powerRatio = getExpectedPowerRatio(aiFaction, sendTroops, target);
+      const powerRatio = getExpectedPowerRatio(
+        aiFaction,
+        sendTroops,
+        target,
+        playerFaction || scenarioId ? { playerFaction, scenarioId } : undefined
+      );
       if (powerRatio < minPowerRatio) continue;
 
+      const isCapitalTarget = scenario
+        ? scenario.capitalCityIds.includes(target.id)
+        : target.isImperial;
       let score = powerRatio;
-      if (target.isImperial) score += 0.45;
+      if (isCapitalTarget) score += 0.45;
       if (target.owner === 'neutral') score += 0.12;
       if (isAmbush && ambushTargetFaction && target.owner === ambushTargetFaction) {
         score += 3.0; // Ambush factions relentlessly prioritize the betrayed leader!
@@ -1131,6 +1356,9 @@ export function formatEliminationRewardMessage(eliminatedFaction: FactionId): st
   }
   if (eliminatedFaction === 'yuanshu') {
     return '🏆 원술군 토벌 완료! 승전의 기세로 다음 턴 행동력 +1 (3회 행동)';
+  }
+  if (eliminatedFaction === 'menghuo') {
+    return '🏆 남만군 토벌 완료! 승전의 기세로 다음 턴 행동력 +1 (3회 행동)';
   }
   const f = FACTIONS[eliminatedFaction];
   if (f.ruler === f.shortName) {

@@ -37,6 +37,7 @@ export function LobbyScreen({
   onOpenHallOfFame,
 }: LobbyScreenProps) {
   const scenario = getScenarioConfig(selectedScenario);
+  const isMultiCapital = scenario.capitalCityIds.length > 1;
   const factionOrder = getDisplayFactionOrder(selectedScenario);
   const activeFaction = factionOrder.includes(selectedFaction)
     ? selectedFaction
@@ -72,8 +73,13 @@ export function LobbyScreen({
           <span>타이틀로</span>
         </button>
 
-        <span className="text-xs font-medium text-[#6a5b47] hidden sm:inline">
-          황성 낙양 점령 시 매 턴 +20 병력 · 방어 +10%
+        <span
+          data-testid="lobby-top-capital-hint"
+          className="text-xs font-medium text-[#6a5b47] hidden sm:inline"
+        >
+          {isMultiCapital
+            ? '삼국 수도 성도·허창·건업 점령 시 매 턴 +15 병력 · 수성 +10%'
+            : '황성 낙양 점령 시 매 턴 +20 병력 · 방어 +10%'}
         </span>
       </div>
 
@@ -139,7 +145,7 @@ export function LobbyScreen({
               role="tablist"
               aria-label="시대별 시나리오 선택"
               data-testid="scenario-tablist"
-              className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-[#c8b592] bg-[#ece0c8]/92 p-1"
+              className="grid w-full grid-cols-2 gap-1.5 rounded-lg border border-[#c8b592] bg-[#ece0c8]/92 p-1 sm:inline-flex sm:w-auto sm:flex-wrap sm:items-center"
             >
               {SCENARIO_ORDER.map((sid) => {
                 const cfg = getScenarioConfig(sid);
@@ -152,7 +158,7 @@ export function LobbyScreen({
                     aria-selected={isActive}
                     data-testid={`lobby-scenario-${sid}`}
                     onClick={() => onSelectScenario(sid)}
-                    className={`min-h-[38px] rounded-md px-3 py-1.5 font-display text-xs font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap sm:px-3.5 sm:text-sm ${
+                    className={`min-h-[38px] rounded-md px-2.5 py-1.5 text-center font-display text-xs font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap sm:px-3.5 sm:text-sm ${
                       isActive
                         ? 'bg-[#231f1a] text-[#faf3e3] shadow-xs'
                         : 'text-[#4d4132] hover:bg-[#f7efe0] hover:text-[#1f1a14]'
@@ -171,6 +177,15 @@ export function LobbyScreen({
             className="mb-5 max-w-2xl space-y-0.5 text-sm leading-relaxed text-[#473d31] break-keep text-pretty sm:text-base"
           >
             <p>{scenario.description}</p>
+            {isMultiCapital && (
+              <p
+                data-testid="lobby-capital-rule"
+                className="text-xs font-semibold text-[#7a5a18] sm:text-sm"
+              >
+                ★ 삼국 수도(성도·허창·건업) 점령 시 매 턴 +{scenario.capitalSupplyPerTurn} 병력
+                보급 · 수성 방어력 +{Math.round(scenario.capitalDefenseBonus * 100)}%
+              </p>
+            )}
             <p>
               천하를 평정하면{' '}
               <span className="whitespace-nowrap">명예의 전당에</span> 이름을 새길 수 있습니다.
@@ -188,7 +203,7 @@ export function LobbyScreen({
                   data-testid="lobby-ambush-badge"
                   className="inline-flex items-center rounded-full border border-[#d6c8ad]/80 bg-[#f6efe0]/85 px-2.5 py-0.5 text-[11px] font-medium text-[#5a4a3a]"
                 >
-                  돌발 변란: {scenario.ambushTitle} ({FACTIONS[scenario.ambushFaction].name})
+                  돌발 변란: {FACTIONS[scenario.ambushFaction].name} [{FACTIONS[scenario.ambushFaction].traitName}]
                 </span>
               </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">

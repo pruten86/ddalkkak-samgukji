@@ -16,7 +16,7 @@ export interface HallOfFameEntry {
 }
 
 export interface NewHallOfFameRecord {
-  scenario_id?: ScenarioId;
+  scenario_id: ScenarioId;
   nickname: string;
   faction: PlayableFactionId;
   rank: VictoryRank;
@@ -27,7 +27,6 @@ export interface NewHallOfFameRecord {
 
 const LOCAL_STORAGE_KEY = 'ttalkkak_samgukji_hall_of_fame_v1';
 const MAX_HALL_OF_FAME_ROWS = 50;
-const SUPABASE_FETCH_LIMIT = 200;
 
 const VALID_VICTORY_RANKS = new Set<VictoryRank>(['SS', 'S', 'A', 'B', 'C', 'D', 'E']);
 const VALID_PLAYABLE_FACTIONS = new Set<PlayableFactionId>(ALL_PLAYABLE_FACTIONS);
@@ -160,6 +159,25 @@ function writeLocalEntries(entries: HallOfFameEntry[]): void {
   }
 }
 
+export interface HallOfFameInsertPayload {
+  nickname: string;
+  faction: PlayableFactionId;
+  turns: number;
+  rank_grade: VictoryRank;
+  score: number;
+  lubu_defeated: boolean;
+  scenario_id: ScenarioId;
+}
+
+export const HALL_OF_FAME_SELECT_COLUMNS =
+  'id, nickname, faction, turns, rank_grade, score, lubu_defeated, scenario_id, created_at';
+
+export const HALL_OF_FAME_SAVE_ERROR_MESSAGE =
+  '기록 저장에 실패했습니다. 다시 시도해 주세요.';
+
+export const HALL_OF_FAME_FETCH_ERROR_MESSAGE =
+  '명예의 전당을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
+
 export function normalizeHallOfFameRow(raw: Record<string, unknown>): HallOfFameEntry {
   const rawRankCandidate = String(raw.rank_grade ?? raw.rank ?? raw.grade ?? 'C')
     .trim()
@@ -171,7 +189,10 @@ export function normalizeHallOfFameRow(raw: Record<string, unknown>): HallOfFame
     ? rawFaction
     : 'shu';
 
-  const scenarioVal = normalizeScenarioId(raw.scenario_id ?? raw.scenario);
+  const rawScenarioCandidate = raw.scenario_id ?? raw.scenario;
+  const trimmedScenario =
+    typeof rawScenarioCandidate === 'string' ? rawScenarioCandidate.trim() : rawScenarioCandidate;
+  const scenarioVal = normalizeScenarioId(trimmedScenario);
 
   const createdAt =
     typeof raw.created_at === 'string' && raw.created_at.trim().length > 0
@@ -191,18 +212,36 @@ export function normalizeHallOfFameRow(raw: Record<string, unknown>): HallOfFame
   };
 }
 
-const HALL_OF_FAME_SELECT_WITH_SCENARIO =
-  'id, scenario_id, nickname, faction, rank_grade, turns, lubu_defeated, score, created_at';
-const HALL_OF_FAME_SELECT_WITH_RANK_GRADE =
-  'id, nickname, faction, rank_grade, turns, lubu_defeated, score, created_at';
+export function buildHallOfFameInsertPayload(
+  record: NewHallOfFameRecord
+): HallOfFameInsertPayload {
+  const cleanNickname = record.nickname.trim();
+  if (cleanNickname.length < 1 || cleanNickname.length > 12) {
+    throw new Error('닉네임은 1자 이상 12자 이하로 입력해 주세요.');
+  }
 
-// Cached schema probe so legacy tables without `scenario_id` do not repeat 400 requests on filter switches
-let scenarioColumnAvailable: boolean | null = null;
+  if (!VALID_PLAYABLE_FACTIONS.has(record.faction)) {
+    throw new Error(HALL_OF_FAME_SAVE_ERROR_MESSAGE);
+  }
 
-function applyHallOfFameFilters(
+  const scenarioId: ScenarioId = normalizeScenarioId(record.scenario_id ?? DEFAULT_SCENARIO_ID);
+  const rankGrade: VictoryRank = VALID_VICTORY_RANKS.has(record.rank) ? record.rank : 'C';
+
+  return {
+    nickname: cleanNickname,
+    faction: record.faction,
+    turns: record.turns,
+    rank_grade: rankGrade,
+    score: record.score,
+    lubu_defeated: Boolean(record.lubu_defeated),
+    scenario_id: scenarioId,
+  };
+}
+
+export function filterHallOfFameEntries(
   entries: HallOfFameEntry[],
-  factionFilter: 'all' | PlayableFactionId,
-  scenarioFilter: 'all' | ScenarioId
+  factionFilter: 'all' | PlayableFactionId = 'all',
+  scenarioFilter: 'all' | ScenarioId = 'all'
 ): HallOfFameEntry[] {
   const filtered = entries.filter((item) => {
     if (scenarioFilter !== 'all' && item.scenario_id !== scenarioFilter) return false;
@@ -214,60 +253,65 @@ function applyHallOfFameFilters(
 
 export async function fetchHallOfFame(
   factionFilter: 'all' | PlayableFactionId = 'all',
-  scenarioFilter: 'all' | ScenarioId = 'all'
+  scenarioFilter: 'all' | ScenarioId = 'all',
+  clientOverride?: SupabaseClient | null
 ): Promise<{ entries: HallOfFameEntry[]; source: 'supabase' | 'local'; error?: string }> {
-  if (supabase) {
+  const activeClient = clientOverride !== undefined ? clientOverride : supabase;
+
+  if (activeClient) {
     try {
-      const buildQuery = (columns: string) => {
-        let q = supabase
-          .from('hall_of_fame')
-          .select(columns)
-          .order('score', { ascending: false })
-          .order('turns', { ascending: true })
-          .order('created_at', { ascending: true })
-          .limit(scenarioFilter === 'all' ? MAX_HALL_OF_FAME_ROWS : SUPABASE_FETCH_LIMIT);
-        if (factionFilter !== 'all') {
-          q = q.eq('faction', factionFilter);
-        }
-        return q;
-      };
+      let query = activeClient
+        .from('hall_of_fame')
+        .select(HALL_OF_FAME_SELECT_COLUMNS)
+        .order('score', { ascending: false })
+        .order('turns', { ascending: true })
+        .order('created_at', { ascending: true })
+        .limit(MAX_HALL_OF_FAME_ROWS);
 
-      const initialSelect =
-        scenarioColumnAvailable === false
-          ? HALL_OF_FAME_SELECT_WITH_RANK_GRADE
-          : HALL_OF_FAME_SELECT_WITH_SCENARIO;
-
-      let { data, error } = await buildQuery(initialSelect);
-      if (error && scenarioColumnAvailable !== false && /scenario_id|column/i.test(error.message)) {
-        scenarioColumnAvailable = false;
-        ({ data, error } = await buildQuery(HALL_OF_FAME_SELECT_WITH_RANK_GRADE));
-      } else if (!error && scenarioColumnAvailable === null) {
-        scenarioColumnAvailable = true;
+      if (scenarioFilter === DEFAULT_SCENARIO_ID) {
+        query = query.or(
+          `scenario_id.eq.${DEFAULT_SCENARIO_ID},scenario_id.is.null`
+        );
+      } else if (scenarioFilter !== 'all') {
+        query = query.eq('scenario_id', scenarioFilter);
       }
 
-      if (error && /rank_grade|column/i.test(error.message)) {
-        ({ data, error } = await buildQuery('*'));
+      if (factionFilter !== 'all') {
+        query = query.eq('faction', factionFilter);
       }
+
+      const { data, error } = await query;
 
       if (error) {
+        console.error('[HallOfFame] Supabase fetch failed:', {
+          error,
+          factionFilter,
+          scenarioFilter,
+        });
         return {
-          entries: filterAndSortLocal(factionFilter, scenarioFilter),
-          source: 'local',
-          error: error.message,
+          entries: [],
+          source: 'supabase',
+          error: HALL_OF_FAME_FETCH_ERROR_MESSAGE,
         };
       }
+
       const normalized = ((data ?? []) as unknown as Record<string, unknown>[]).map(
         normalizeHallOfFameRow
       );
       return {
-        entries: applyHallOfFameFilters(normalized, factionFilter, scenarioFilter),
+        entries: filterHallOfFameEntries(normalized, factionFilter, scenarioFilter),
         source: 'supabase',
       };
     } catch (err) {
+      console.error('[HallOfFame] Supabase fetch exception:', {
+        error: err,
+        factionFilter,
+        scenarioFilter,
+      });
       return {
-        entries: filterAndSortLocal(factionFilter, scenarioFilter),
-        source: 'local',
-        error: err instanceof Error ? err.message : '랭킹을 불러오지 못했습니다.',
+        entries: [],
+        source: 'supabase',
+        error: HALL_OF_FAME_FETCH_ERROR_MESSAGE,
       };
     }
   }
@@ -283,96 +327,59 @@ function filterAndSortLocal(
   scenarioFilter: 'all' | ScenarioId = 'all'
 ): HallOfFameEntry[] {
   const all = readLocalEntries();
-  return applyHallOfFameFilters(all, factionFilter, scenarioFilter);
+  return filterHallOfFameEntries(all, factionFilter, scenarioFilter);
 }
 
 export async function submitHallOfFameEntry(
-  record: NewHallOfFameRecord
+  record: NewHallOfFameRecord,
+  clientOverride?: SupabaseClient | null
 ): Promise<{ entry: HallOfFameEntry; source: 'supabase' | 'local' }> {
-  const cleanNickname = record.nickname.trim();
-  if (cleanNickname.length < 1 || cleanNickname.length > 12) {
-    throw new Error('닉네임은 1자 이상 12자 이하로 입력해 주세요.');
-  }
+  const payload = buildHallOfFameInsertPayload(record);
+  const activeClient = clientOverride !== undefined ? clientOverride : supabase;
 
-  const scenarioId: ScenarioId = normalizeScenarioId(record.scenario_id ?? DEFAULT_SCENARIO_ID);
-  const sanitized: Omit<HallOfFameEntry, 'id' | 'created_at'> = {
-    scenario_id: scenarioId,
-    nickname: cleanNickname,
-    faction: record.faction,
-    rank: record.rank,
-    turns: record.turns,
-    lubu_defeated: record.lubu_defeated,
-    score: record.score,
-  };
-
-  if (supabase) {
+  if (activeClient) {
     try {
-      const { rank, scenario_id, ...rest } = sanitized;
-      const withScenarioAttempts: Array<{
-        payload: Record<string, unknown>;
-        rankCol: string;
-        includeScenarioCol: boolean;
-      }> = [
-        { payload: { ...rest, scenario_id, rank_grade: rank }, rankCol: 'rank_grade', includeScenarioCol: true },
-        { payload: { ...rest, scenario_id, rank }, rankCol: 'rank', includeScenarioCol: true },
-        { payload: { ...rest, scenario_id, grade: rank }, rankCol: 'grade', includeScenarioCol: true },
-      ];
-      const legacyAttempts: Array<{
-        payload: Record<string, unknown>;
-        rankCol: string;
-        includeScenarioCol: boolean;
-      }> = [
-        { payload: { ...rest, rank_grade: rank }, rankCol: 'rank_grade', includeScenarioCol: false },
-        { payload: { ...rest, rank }, rankCol: 'rank', includeScenarioCol: false },
-        { payload: { ...rest, grade: rank }, rankCol: 'grade', includeScenarioCol: false },
-      ];
-      const attempts =
-        scenarioColumnAvailable === false
-          ? legacyAttempts
-          : [...withScenarioAttempts, ...legacyAttempts];
+      const { data, error } = await activeClient
+        .from('hall_of_fame')
+        .insert([payload])
+        .select(HALL_OF_FAME_SELECT_COLUMNS)
+        .single();
 
-      for (const { payload, rankCol, includeScenarioCol } of attempts) {
-        const selectCols = includeScenarioCol
-          ? `id, scenario_id, nickname, faction, ${rankCol}, turns, lubu_defeated, score, created_at`
-          : `id, nickname, faction, ${rankCol}, turns, lubu_defeated, score, created_at`;
-        const { data, error } = await supabase
-          .from('hall_of_fame')
-          .insert([payload])
-          .select(selectCols)
-          .single();
-
-        if (!error && data) {
-          if (includeScenarioCol) {
-            scenarioColumnAvailable = true;
-          }
-          const normalized = normalizeHallOfFameRow(data as unknown as Record<string, unknown>);
-          return {
-            entry: {
-              ...normalized,
-              scenario_id: scenarioId,
-              created_at: normalized.created_at ?? new Date().toISOString(),
-            },
-            source: 'supabase',
-          };
-        }
-
-        if (error && includeScenarioCol && /scenario_id/i.test(error.message)) {
-          scenarioColumnAvailable = false;
-        }
-
-        if (!error || !/scenario_id|rank_grade|rank|grade|column/i.test(error.message)) {
-          break;
-        }
+      if (error || !data) {
+        console.error('[HallOfFame] Supabase insert failed:', {
+          error,
+          payload,
+        });
+        throw new Error(HALL_OF_FAME_SAVE_ERROR_MESSAGE);
       }
-    } catch {
-      // Fall back to localStorage preview mode below
+
+      const normalized = normalizeHallOfFameRow(data as unknown as Record<string, unknown>);
+      return {
+        entry: normalized,
+        source: 'supabase',
+      };
+    } catch (err) {
+      if (err instanceof Error && err.message === HALL_OF_FAME_SAVE_ERROR_MESSAGE) {
+        throw err;
+      }
+      console.error('[HallOfFame] Supabase insert exception:', {
+        error: err,
+        payload,
+      });
+      throw new Error(HALL_OF_FAME_SAVE_ERROR_MESSAGE);
     }
   }
 
-  // Fallback / localStorage preview mode
+  // Local preview mode (only when Supabase is not configured)
   const localEntry: HallOfFameEntry = {
     id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    ...sanitized,
+    scenario_id: payload.scenario_id,
+    nickname: payload.nickname,
+    faction: payload.faction,
+    rank: payload.rank_grade,
+    turns: payload.turns,
+    lubu_defeated: payload.lubu_defeated,
+    score: payload.score,
     created_at: new Date().toISOString(),
   };
   const updated = sortHallOfFameEntries([...readLocalEntries(), localEntry]);

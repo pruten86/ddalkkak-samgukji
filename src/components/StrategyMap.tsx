@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ALL_CITY_IDS, FACTIONS } from '../game/data';
-import { getCombatForecast } from '../game/engine';
+import { getCombatForecast, getTransportApCost } from '../game/engine';
+import { getScenarioConfig } from '../game/scenarios';
 import type {
   CityBurstEffect,
   CityId,
@@ -10,11 +11,16 @@ import type {
   MarchArrowEffect,
   MarchRatio,
   PlayableFactionId,
+  ScenarioId,
 } from '../game/types';
 
 interface StrategyMapProps {
+  scenarioId: ScenarioId;
   cities: Record<CityId, CityState>;
   playerFaction: PlayableFactionId;
+  ap: number;
+  freeTransportUsedThisTurn: boolean;
+  firedCitiesThisTurn: CityId[];
   selectedCityId: CityId | null;
   commandMode: CommandMode;
   marchRatio: MarchRatio;
@@ -116,8 +122,12 @@ function useIsMobileMap(): boolean {
 }
 
 export function StrategyMap({
+  scenarioId,
   cities,
   playerFaction,
+  ap,
+  freeTransportUsedThisTurn,
+  firedCitiesThisTurn,
   selectedCityId,
   commandMode,
   marchRatio,
@@ -128,6 +138,8 @@ export function StrategyMap({
 }: StrategyMapProps) {
   const isMobile = useIsMobileMap();
   const vb = isMobile ? MOBILE_VIEWBOX : DESKTOP_VIEWBOX;
+  const scenario = getScenarioConfig(scenarioId);
+  const isMultiCapital = scenario.capitalCityIds.length > 1;
 
   // Unique undirected road edges
   const roads = useMemo(() => {
@@ -152,20 +164,37 @@ export function StrategyMap({
   const validTargets = useMemo(() => {
     const map = new Map<
       CityId,
-      { kind: 'attack' | 'transport' | 'fire'; forecast?: ForecastLevel }
+      {
+        kind: 'attack' | 'transport' | 'fire';
+        forecast?: ForecastLevel;
+        isFreeTransport?: boolean;
+        fireBonus?: boolean;
+      }
     >();
     if (!selectedCity || selectedCity.owner !== playerFaction) return map;
     if (commandMode === 'idle') return map;
+
+    const transportCost = getTransportApCost(playerFaction, freeTransportUsedThisTurn);
 
     for (const adjId of selectedCity.adjacent) {
       const target = cities[adjId];
       if (commandMode === 'march') {
         if (target.owner === playerFaction) {
-          map.set(adjId, { kind: 'transport' });
-        } else {
+          if (ap >= transportCost) {
+            map.set(adjId, {
+              kind: 'transport',
+              isFreeTransport: transportCost === 0,
+            });
+          }
+        } else if (ap > 0) {
           map.set(adjId, {
             kind: 'attack',
-            forecast: getCombatForecast(selectedCity, target, marchRatio),
+            forecast: getCombatForecast(selectedCity, target, marchRatio, {
+              playerFaction,
+              firedCitiesThisTurn,
+              scenarioId,
+            }),
+            fireBonus: playerFaction === 'luxun' && firedCitiesThisTurn.includes(adjId),
           });
         }
       } else if (commandMode === 'fire' && target.owner !== playerFaction) {
@@ -173,7 +202,17 @@ export function StrategyMap({
       }
     }
     return map;
-  }, [selectedCity, playerFaction, commandMode, cities, marchRatio]);
+  }, [
+    selectedCity,
+    playerFaction,
+    commandMode,
+    cities,
+    marchRatio,
+    ap,
+    freeTransportUsedThisTurn,
+    firedCitiesThisTurn,
+    scenarioId,
+  ]);
 
   return (
     <div
@@ -492,7 +531,7 @@ export function StrategyMap({
             const faction = FACTIONS[city.owner];
             const isSelected = selectedCityId === id;
             const targetMeta = validTargets.get(id);
-            const isImperial = city.isImperial;
+            const isImperial = scenario.capitalCityIds.includes(id);
             const radius = isMobile
               ? isImperial
                 ? 25.5
@@ -508,13 +547,29 @@ export function StrategyMap({
             const nameFontSize = isMobile ? (isImperial ? 17.5 : 17) : 14;
             const nameTextY = isMobile ? (isImperial ? 46 : 41) : isImperial ? 37 : 34;
             const targetBadgeY = isMobile ? (isImperial ? -46 : -38) : isImperial ? -38 : -31;
-            const badgeW = isMobile ? 48 : 40;
+            const badgeW = targetMeta?.fireBonus
+              ? isMobile
+                ? 72
+                : 62
+              : targetMeta?.isFreeTransport
+                ? isMobile
+                  ? 68
+                  : 58
+                : isMobile
+                  ? 48
+                  : 40;
             const badgeH = isMobile ? 22 : 18;
             const badgeFontSize = isMobile ? 13 : 10.5;
+            const isIlingMarked =
+              playerFaction === 'luxun' &&
+              city.owner !== playerFaction &&
+              firedCitiesThisTurn.includes(id);
 
             const ariaLabel = `${city.name} (${faction.shortName}, 병력 ${city.troops}${
-              isImperial ? ', 황성' : ''
-            }${targetMeta?.forecast ? `, 예상 ${targetMeta.forecast}` : ''})`;
+              isImperial ? (isMultiCapital ? ', 수도' : ', 황성') : ''
+            }${targetMeta?.forecast ? `, 예상 ${targetMeta.forecast}` : ''}${
+              targetMeta?.fireBonus ? ', 이릉 +20%' : ''
+            }${targetMeta?.isFreeTransport ? ', 무료 수송 0AP' : ''})`;
 
             return (
               <g
@@ -524,6 +579,7 @@ export function StrategyMap({
                 tabIndex={0}
                 aria-label={ariaLabel}
                 data-testid={`city-node-${id}`}
+                data-capital={isImperial ? 'true' : 'false'}
                 onClick={() => onSelectCity(id)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -552,6 +608,19 @@ export function StrategyMap({
                     stroke="#1c1712"
                     strokeWidth={isMobile ? 3.6 : 2.6}
                     strokeDasharray={isMobile ? '5 3.5' : '4 3'}
+                  />
+                )}
+
+                {isIlingMarked && !targetMeta && (
+                  <circle
+                    cx="0"
+                    cy="0"
+                    r={ringRadius - 1}
+                    fill="none"
+                    stroke="#ea580c"
+                    strokeWidth={isMobile ? 2.8 : 2.2}
+                    strokeDasharray="4 3"
+                    opacity="0.9"
                   />
                 )}
 
@@ -703,7 +772,7 @@ export function StrategyMap({
                           fontSize={badgeFontSize}
                           fontWeight="800"
                         >
-                          {targetMeta.forecast}
+                          {targetMeta.fireBonus ? `${targetMeta.forecast}+20%` : targetMeta.forecast}
                         </text>
                       </>
                     )}
@@ -727,7 +796,7 @@ export function StrategyMap({
                           fontSize={badgeFontSize}
                           fontWeight="800"
                         >
-                          수송
+                          {targetMeta.isFreeTransport ? '수송 0AP' : '수송'}
                         </text>
                       </>
                     )}

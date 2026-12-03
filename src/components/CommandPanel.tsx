@@ -2,12 +2,14 @@ import { Flame, Shield, Swords, Users } from 'lucide-react';
 import { FACTIONS } from '../game/data';
 import {
   canUseFireAttack,
+  canUseFreeTransport,
   getFireApCost,
   getFireDamageRange,
   getMinGarrisonTroops,
   getRecruitAmount,
   getSendTroops,
 } from '../game/engine';
+import { getScenarioConfig } from '../game/scenarios';
 import type {
   ChronicleEntry,
   CityId,
@@ -16,9 +18,11 @@ import type {
   FactionId,
   MarchRatio,
   PlayableFactionId,
+  ScenarioId,
 } from '../game/types';
 
 interface CommandPanelProps {
+  scenarioId: ScenarioId;
   selectedCity: CityState | null;
   cities: Record<CityId, CityState>;
   playerFaction: PlayableFactionId;
@@ -28,6 +32,7 @@ interface CommandPanelProps {
   fireUsesThisTurn: number;
   maxFireUsesThisTurn: number;
   fireBonusRateThisTurn: number;
+  freeTransportUsedThisTurn: boolean;
   isAiTurn: boolean;
   activeAiFaction: FactionId | null;
   chronicle: ChronicleEntry[];
@@ -46,6 +51,7 @@ const RATIO_OPTIONS: Array<{ value: MarchRatio; label: string }> = [
 ];
 
 export function CommandPanel({
+  scenarioId,
   selectedCity,
   cities,
   playerFaction,
@@ -55,6 +61,7 @@ export function CommandPanel({
   fireUsesThisTurn,
   maxFireUsesThisTurn,
   fireBonusRateThisTurn,
+  freeTransportUsedThisTurn,
   isAiTurn,
   activeAiFaction,
   chronicle,
@@ -65,6 +72,12 @@ export function CommandPanel({
   onCancelMode,
   onEndTurn,
 }: CommandPanelProps) {
+  const scenario = getScenarioConfig(scenarioId);
+  const isMultiCapital = scenario.capitalCityIds.length > 1;
+  const isSelectedCapital = selectedCity
+    ? scenario.capitalCityIds.includes(selectedCity.id)
+    : false;
+  const capitalDefensePct = Math.round(scenario.capitalDefenseBonus * 100);
   const isPlayerCity = selectedCity?.owner === playerFaction;
   const canAct = !isAiTurn && ap > 0 && isPlayerCity;
   const recruitGain = getRecruitAmount(playerFaction);
@@ -74,7 +87,17 @@ export function CommandPanel({
     selectedCity && isPlayerCity
       ? getSendTroops(selectedCity.troops, marchRatio, playerFaction)
       : 0;
-  const canMarch = canAct && (selectedCity?.troops ?? 0) > minGarrison;
+  const freeTransportReady = canUseFreeTransport(
+    playerFaction,
+    freeTransportUsedThisTurn,
+    cities,
+    selectedCity?.id ?? null
+  );
+  const canMarch =
+    !isAiTurn &&
+    isPlayerCity &&
+    (selectedCity?.troops ?? 0) > minGarrison &&
+    (ap > 0 || freeTransportReady);
 
   const hasAdjacentEnemy =
     selectedCity && isPlayerCity
@@ -82,7 +105,7 @@ export function CommandPanel({
       : false;
   const fireCost = getFireApCost(playerFaction, fireUsesThisTurn);
   const remainingFireUses = Math.max(0, maxFireUsesThisTurn - fireUsesThisTurn);
-  const fireRange = getFireDamageRange(fireBonusRateThisTurn);
+  const fireRange = getFireDamageRange(fireBonusRateThisTurn, playerFaction);
   const fireRangeText = `-${fireRange.minPct}~${fireRange.maxPct}%`;
   const isFreeFireAvailable = remainingFireUses > 0 && fireCost === 0;
   const canFire =
@@ -109,9 +132,12 @@ export function CommandPanel({
                   style={{ backgroundColor: selectedFactionInfo.color }}
                   aria-hidden="true"
                 />
-                <h2 className="font-display text-lg font-bold text-[#1f1a14] truncate">
+                <h2
+                  data-testid="selected-city-name"
+                  className="font-display text-lg font-bold text-[#1f1a14] truncate"
+                >
                   {selectedCity.name}
-                  {selectedCity.isImperial ? ' (황성)' : ''}
+                  {isSelectedCapital ? (isMultiCapital ? ' (수도)' : ' (황성)') : ''}
                 </h2>
               </div>
               <span className="tabular-nums font-display text-xl font-black text-[#231f1a] whitespace-nowrap">
@@ -126,9 +152,14 @@ export function CommandPanel({
                 [{selectedFactionInfo.traitName}] {selectedFactionInfo.traitSummary}
               </span>
             </div>
-            {selectedCity.isImperial && (
-              <p className="mt-1.5 text-xs font-semibold text-[#8c6509]">
-                황성 특전: 매 턴 +20 병력 · 낙양 수성 방어력 +10%
+            {isSelectedCapital && (
+              <p
+                data-testid="selected-city-capital-perk"
+                className="mt-1.5 text-xs font-semibold text-[#8c6509]"
+              >
+                {isMultiCapital
+                  ? `삼국 수도 특전: 매 턴 +${scenario.capitalSupplyPerTurn} 병력 · ${selectedCity.name} 수성 방어력 +${capitalDefensePct}%`
+                  : `황성 특전: 매 턴 +${scenario.capitalSupplyPerTurn} 병력 · 낙양 수성 방어력 +${capitalDefensePct}%`}
               </p>
             )}
             {!isPlayerCity && (
@@ -147,7 +178,11 @@ export function CommandPanel({
         <div className="flex items-center justify-between gap-2 rounded-md border border-[#c99b49] bg-[#f7ecd2] px-3 py-2 text-xs text-[#4a3610]">
           <span className="font-medium">
             {commandMode === 'march'
-              ? `지도에서 출진·수송할 인접 성지를 선택하세요 (${sendPreview}명 파병)`
+              ? ap === 0 && freeTransportReady
+                ? `지도에서 무료 수송(0 AP)할 인접 아군 성지를 선택하세요 (${sendPreview}명 수송)`
+                : freeTransportReady
+                  ? `지도에서 출진(1 AP) 또는 무료 수송(0 AP)할 인접 성지를 선택하세요 (${sendPreview}명 파병)`
+                  : `지도에서 출진·수송할 인접 성지를 선택하세요 (${sendPreview}명 파병)`
               : `지도에서 화공을 펼칠 인접 적 성지를 선택하세요 (${fireCost} AP · ${fireRangeText}${
                   maxFireUsesThisTurn > 1 ? ` · ${remainingFireUses}회 남음` : ''
                 })`}
@@ -184,23 +219,42 @@ export function CommandPanel({
           disabled={!canMarch}
           aria-pressed={commandMode === 'march'}
           data-testid="cmd-march"
-          className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-md border px-2 py-2 text-center transition-colors disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] ${
+          className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-md border px-1.5 py-2 text-center transition-colors disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] ${
             commandMode === 'march'
               ? 'border-[#255a8a] bg-[#255a8a] text-white'
-              : 'border-[#bda884] bg-[#f3ead6] text-[#1f1a14] hover:bg-[#e8dcc2]'
+              : freeTransportReady && canMarch
+                ? 'border-[#1e7a53] bg-[#eaf5ef] text-[#1f1a14] hover:bg-[#dceee4]'
+                : 'border-[#bda884] bg-[#f3ead6] text-[#1f1a14] hover:bg-[#e8dcc2]'
           }`}
         >
           <Swords
-            className={`h-4 w-4 ${commandMode === 'march' ? 'text-white' : 'text-[#255a8a]'}`}
+            className={`h-4 w-4 ${
+              commandMode === 'march'
+                ? 'text-white'
+                : freeTransportReady && canMarch
+                  ? 'text-[#1e7a53]'
+                  : 'text-[#255a8a]'
+            }`}
             aria-hidden="true"
           />
-          <span className="text-xs font-bold whitespace-nowrap">출진/수송</span>
+          <span className="text-xs font-bold whitespace-nowrap">
+            {ap === 0 && freeTransportReady ? '수송' : '출진/수송'}
+          </span>
           <span
-            className={`tabular-nums text-[11px] font-medium whitespace-nowrap ${
-              commandMode === 'march' ? 'text-white/90' : 'text-[#5c4f3d]'
+            data-testid="cmd-march-meta"
+            className={`tabular-nums text-[10.5px] font-medium leading-tight whitespace-nowrap ${
+              commandMode === 'march'
+                ? 'text-white/95'
+                : freeTransportReady && canMarch
+                  ? 'font-bold text-[#14553a]'
+                  : 'text-[#5c4f3d]'
             }`}
           >
-            {Math.round(marchRatio * 100)}% · 1AP
+            {freeTransportReady
+              ? ap === 0
+                ? '첫 수송 0 AP'
+                : '수송 0AP · 1AP'
+              : `${Math.round(marchRatio * 100)}% · 1AP`}
           </span>
         </button>
 

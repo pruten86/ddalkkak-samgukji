@@ -6,6 +6,7 @@ import {
   calculateAchievementScore,
   calculateVictoryRank,
   canUseFireAttack,
+  canUseFreeTransport,
   checkAmbushAppearance,
   checkLuBuAppearance,
   countTerritories,
@@ -24,6 +25,7 @@ import {
   getMinGarrisonTroops,
   getRecruitAmount,
   getSendTroops,
+  getTransportApCost,
   hasDefeatedAmbush,
   hasDefeatedLuBu,
   isMajorEliminationReward,
@@ -262,7 +264,7 @@ test('3-turn random events produce valid states and victory ranks match exact cu
   for (let i = 0; i < 5; i++) {
     const res = triggerThreeTurnEvent(cities, 'shu', () => i / 5 + 0.01);
     assert.ok(res.eventModal.title.length > 0);
-    assert.equal(Object.keys(countTerritories(res.cities)).length, 11);
+    assert.equal(Object.keys(countTerritories(res.cities)).length, 15);
   }
 
   assert.equal(calculateVictoryRank(1).rank, 'SS');
@@ -524,15 +526,20 @@ test('Southeast Wind event grants +1 AP, 2 fire uses (Wu: 1st 0 AP / 2nd 1 AP), 
   assert.equal(canUseFireAttack('wei', 1, 2, evWu.maxFireUsesThisTurn), false);
 });
 
-test('all 3 scenarios initialize with 3 major factions (2 cities each: 70 & 55) + 9 neutral cities = 15 total', () => {
+test('all 4 scenarios initialize with 3 major factions (2 cities each: 70 & 55) + 9 neutral cities = 15 total', () => {
   for (const scenarioId of SCENARIO_ORDER) {
     const scenario = getScenarioConfig(scenarioId);
     const cities = createInitialCities(scenarioId);
     const counts = countTerritories(cities);
 
     assert.equal(counts.neutral, 9, `${scenarioId} must have 9 neutral cities`);
-    assert.equal(cities.luoyang.owner, 'neutral', `${scenarioId} Luoyang starts neutral`);
-    assert.equal(cities.luoyang.troops, 75, `${scenarioId} Luoyang starts with 75 troops`);
+    if (scenarioId === 'late_three_kingdoms') {
+      assert.equal(cities.luoyang.owner, 'simayi', '228 Luoyang starts owned by Sima Yi');
+      assert.equal(cities.luoyang.troops, 55, '228 Luoyang starts with 55 troops');
+    } else {
+      assert.equal(cities.luoyang.owner, 'neutral', `${scenarioId} Luoyang starts neutral`);
+      assert.equal(cities.luoyang.troops, 75, `${scenarioId} Luoyang starts with 75 troops`);
+    }
 
     let majorTotal = 0;
     for (const f of scenario.majorFactions) {
@@ -686,6 +693,360 @@ test('195 Yuan Shu ambush spawns in 1 rear city with +20% def and +20 main city 
   assert.equal(growth.cities.ye.troops, 40);
 });
 
+test('228 late_three_kingdoms scenario initializes 3 major factions (2 cities each: 70/55) + 9 neutral cities', () => {
+  assert.equal(SCENARIO_ORDER.length, 4);
+  assert.ok(SCENARIO_ORDER.includes('late_three_kingdoms'));
 
+  const cfg = getScenarioConfig('late_three_kingdoms');
+  assert.equal(cfg.name, '228 삼국 명장전');
+  assert.equal(cfg.tabLabel, '228 삼국 명장전');
+  assert.equal(cfg.filterLabel, '삼국 명장전');
+  assert.deepEqual(cfg.majorFactions, ['zhugeliang', 'simayi', 'luxun']);
+  assert.equal(cfg.ambushFaction, 'menghuo');
+  assert.deepEqual(cfg.capitalCityIds, ['chengdu', 'xuchang', 'jianye']);
+  assert.equal(cfg.capitalSupplyPerTurn, 15);
+  assert.equal(cfg.capitalDefenseBonus, 0.1);
 
+  const cities = createInitialCities('late_three_kingdoms');
+  const counts = countTerritories(cities);
+  assert.equal(counts.zhugeliang, 2);
+  assert.equal(counts.simayi, 2);
+  assert.equal(counts.luxun, 2);
+  assert.equal(counts.neutral, 9);
+  assert.equal(counts.menghuo, 0);
 
+  assert.equal(cities.chengdu.owner, 'zhugeliang');
+  assert.equal(cities.chengdu.troops, 70);
+  assert.equal(cities.hanzhong.owner, 'zhugeliang');
+  assert.equal(cities.hanzhong.troops, 55);
+
+  assert.equal(cities.xuchang.owner, 'simayi');
+  assert.equal(cities.xuchang.troops, 70);
+  assert.equal(cities.luoyang.owner, 'simayi');
+  assert.equal(cities.luoyang.troops, 55);
+
+  assert.equal(cities.jianye.owner, 'luxun');
+  assert.equal(cities.jianye.troops, 70);
+  assert.equal(cities.chaisang.owner, 'luxun');
+  assert.equal(cities.chaisang.troops, 55);
+
+  // Remaining 9 cities start neutral
+  const expectedNeutral: CityId[] = [
+    'beiping',
+    'ye',
+    'changan',
+    'xiapi',
+    'xiangyang',
+    'jiangling',
+    'hefei',
+    'changsha',
+    'kuaiji',
+  ];
+  for (const nid of expectedNeutral) {
+    assert.equal(cities[nid].owner, 'neutral', `${nid} should start neutral`);
+  }
+
+  // Capital flags: chengdu, xuchang, jianye are capitals; luoyang is NOT
+  assert.equal(cities.chengdu.isImperial, true);
+  assert.equal(cities.xuchang.isImperial, true);
+  assert.equal(cities.jianye.isImperial, true);
+  assert.equal(cities.luoyang.isImperial, false);
+
+  const zglInit = createInitialGameState('zhugeliang', 'playing', 'late_three_kingdoms');
+  assert.equal(zglInit.selectedCityId, 'chengdu');
+  assert.equal(zglInit.freeTransportUsedThisTurn, false);
+  assert.deepEqual(zglInit.firedCitiesThisTurn, []);
+
+  const simayiInit = createInitialGameState('simayi', 'playing', 'late_three_kingdoms');
+  assert.equal(simayiInit.selectedCityId, 'xuchang');
+});
+
+test('228 Zhuge Liang [목우] grants 0 AP on first allied transport per turn and +10% attack', () => {
+  assert.equal(getAttackMultiplier('zhugeliang'), 1.1);
+  assert.equal(getDefenseMultiplier('zhugeliang', false), 1.0);
+  assert.equal(getTransportApCost('zhugeliang', false), 0);
+  assert.equal(getTransportApCost('zhugeliang', true), 1);
+  assert.equal(getTransportApCost('simayi', false), 1);
+
+  const cities = createInitialCities('late_three_kingdoms');
+  // chengdu is adjacent to hanzhong (both owned by zhugeliang)
+  assert.equal(canUseFreeTransport('zhugeliang', false, cities, 'chengdu'), true);
+  assert.equal(canUseFreeTransport('zhugeliang', true, cities, 'chengdu'), false);
+  assert.equal(canUseFreeTransport('simayi', false, cities, 'xuchang'), false);
+
+  // If garrison <= 5, cannot transport
+  cities.chengdu.troops = 5;
+  assert.equal(canUseFreeTransport('zhugeliang', false, cities, 'chengdu'), false);
+});
+
+test('228 Sima Yi [낭고] grants +15% defense and reduces attacker losses by 30% on victorious attack', () => {
+  assert.equal(getAttackMultiplier('simayi'), 1.0);
+  assert.equal(getDefenseMultiplier('simayi', false), 1.15);
+  assert.ok(Math.abs(getDefenseMultiplier('simayi', true) - 1.25) < 1e-6);
+
+  const cities = createInitialCities('late_three_kingdoms');
+  const target = { ...cities.luoyang, owner: 'neutral' as const, isImperial: false, troops: 40 };
+
+  // Compare Sima Yi vs standard 1.0-atk faction (shu) with identical deterministic rng = 0.5 (randomFactor = 1.0)
+  const simayiBattle = resolveCombat('xuchang', 'simayi', 100, target, () => 0.5, {
+    scenarioId: 'late_three_kingdoms',
+  });
+  const standardBattle = resolveCombat('xuchang', 'shu', 100, target, () => 0.5, {
+    scenarioId: 'late_three_kingdoms',
+  });
+
+  assert.equal(simayiBattle.attackerWon, true);
+  assert.equal(standardBattle.attackerWon, true);
+  // Standard: ratioLeft = (100-40)/100 = 0.6 -> baseRemaining = 60 -> baseLosses = 40
+  // Sima Yi: reducedLosses = round(40 * 0.7) = 28 -> remainingTroops = 72 -> lossSaved = 12
+  assert.equal(standardBattle.remainingTroops, 60);
+  assert.equal(simayiBattle.remainingTroops, 72);
+  assert.equal(simayiBattle.lossSaved, 12);
+
+  // On defeat, Sima Yi does not receive lossSaved
+  const strongTarget = { ...target, troops: 200 };
+  const simayiLoss = resolveCombat('xuchang', 'simayi', 60, strongTarget, () => 0.5, {
+    scenarioId: 'late_three_kingdoms',
+  });
+  assert.equal(simayiLoss.attackerWon, false);
+  assert.equal(simayiLoss.lossSaved, undefined);
+});
+
+test('228 Lu Xun [이릉] uses enhanced fire (-35%/-50% normal, -45%/-60% wind), +20% attack on fired city, and AI +10% defense', () => {
+  assert.equal(getFireApCost('luxun', 0), 1);
+  assert.deepEqual(getFireDamageRange(0, 'luxun'), {
+    minRate: 0.35,
+    maxRate: 0.5,
+    minPct: 35,
+    maxPct: 50,
+  });
+  assert.deepEqual(getFireDamageRange(0.1, 'luxun'), {
+    minRate: 0.45,
+    maxRate: 0.6,
+    minPct: 45,
+    maxPct: 60,
+  });
+
+  // Lu Xun fire never rolls minor: <0.7 normal (-35%), >=0.7 great (-50%)
+  assert.deepEqual(rollFireOutcome(0, () => 0.0, 'luxun'), { grade: 'normal', lossRate: 0.35 });
+  assert.deepEqual(rollFireOutcome(0, () => 0.69, 'luxun'), { grade: 'normal', lossRate: 0.35 });
+  assert.deepEqual(rollFireOutcome(0, () => 0.7, 'luxun'), { grade: 'great', lossRate: 0.5 });
+
+  // Southeast Wind (+10%p): -45% normal, -60% great
+  assert.deepEqual(rollFireOutcome(0.1, () => 0.5, 'luxun'), { grade: 'normal', lossRate: 0.45 });
+  assert.deepEqual(rollFireOutcome(0.1, () => 0.8, 'luxun'), { grade: 'great', lossRate: 0.6 });
+
+  // +20% attack against city hit by fire this turn
+  assert.equal(getAttackMultiplier('luxun', { targetFiredThisTurn: false }), 1.0);
+  assert.equal(getAttackMultiplier('luxun', { targetFiredThisTurn: true }), 1.2);
+
+  const cities = createInitialCities('late_three_kingdoms');
+  const enemyCity = { ...cities.hefei, owner: 'neutral' as const, troops: 60 };
+  const normalAttack = resolveCombat('jianye', 'luxun', 60, enemyCity, () => 0.5, {
+    playerFaction: 'luxun',
+    firedCitiesThisTurn: [],
+    scenarioId: 'late_three_kingdoms',
+  });
+  const firedAttack = resolveCombat('jianye', 'luxun', 60, enemyCity, () => 0.5, {
+    playerFaction: 'luxun',
+    firedCitiesThisTurn: ['hefei'],
+    scenarioId: 'late_three_kingdoms',
+  });
+  assert.equal(normalAttack.fireBonusApplied, undefined);
+  assert.equal(firedAttack.fireBonusApplied, true);
+  assert.ok(firedAttack.attackPower > normalAttack.attackPower * 1.19);
+
+  // AI-controlled Lu Xun gets +10% defense; player-controlled Lu Xun gets 0%
+  assert.equal(getDefenseMultiplier('luxun', false, false), 1.0);
+  assert.equal(getDefenseMultiplier('luxun', false, true), 1.1);
+  assert.ok(Math.abs(getDefenseMultiplier('luxun', true, true) - 1.2) < 1e-6);
+
+  // When player is zhugeliang, defending luxun is AI -> 1.1 defense on non-capital chaisang
+  const luxunCity = { ...cities.chaisang, owner: 'luxun' as const, troops: 50 };
+  const vsAiLuxun = resolveCombat('changsha', 'zhugeliang', 50, luxunCity, () => 0.5, {
+    playerFaction: 'zhugeliang',
+    scenarioId: 'late_three_kingdoms',
+  });
+  assert.ok(Math.abs(vsAiLuxun.defensePower - 55) < 1e-6);
+});
+
+test('228 multi-capital supply (+15/turn cumulative, excludes neutral) and +10% defense while Luoyang gets neither', () => {
+  const cities = createInitialCities('late_three_kingdoms');
+  // zhugeliang holds chengdu (70) & hanzhong (55); simayi holds xuchang (70) & luoyang (55); luxun holds jianye (70) & chaisang (55)
+  const g1 = applyEndOfRoundGrowth(cities, 'late_three_kingdoms');
+  assert.equal(g1.cities.chengdu.troops, 85); // 70 + 15
+  assert.equal(g1.cities.hanzhong.troops, 55); // non-capital: +0
+  assert.equal(g1.cities.xuchang.troops, 85); // 70 + 15
+  assert.equal(g1.cities.luoyang.troops, 55); // NOT a capital in 228: +0!
+  assert.equal(g1.cities.jianye.troops, 85); // 70 + 15
+  assert.equal(g1.cities.chaisang.troops, 55); // non-capital: +0
+  assert.equal(g1.luoyangBonusRecipient, null);
+  assert.equal(g1.capitalBonusCities.length, 3);
+
+  // Cumulative supply when one faction holds 2 capitals, and Meng Huo holds 3rd capital; neutral capital gets no +15
+  const custom = createInitialCities('late_three_kingdoms');
+  custom.chengdu.owner = 'zhugeliang';
+  custom.chengdu.troops = 50;
+  custom.xuchang.owner = 'zhugeliang';
+  custom.xuchang.troops = 60;
+  custom.jianye.owner = 'menghuo';
+  custom.jianye.troops = 90;
+  custom.luoyang.owner = 'zhugeliang';
+  custom.luoyang.troops = 40;
+  const g2 = applyEndOfRoundGrowth(custom, 'late_three_kingdoms');
+  assert.equal(g2.cities.chengdu.troops, 65); // +15
+  assert.equal(g2.cities.xuchang.troops, 75); // +15 (cumulative for zhugeliang)
+  assert.equal(g2.cities.jianye.troops, 105); // +15 (applies to menghuo too)
+  assert.equal(g2.cities.luoyang.troops, 40); // no supply on luoyang
+
+  // Neutral-held capital does not receive +15 capital supply (only standard +4 neutral replenish up to cap)
+  const neutralCap = createInitialCities('late_three_kingdoms');
+  neutralCap.chengdu.owner = 'neutral';
+  neutralCap.chengdu.troops = 60;
+  const g3 = applyEndOfRoundGrowth(neutralCap, 'late_three_kingdoms');
+  assert.equal(g3.cities.chengdu.troops, 64); // +4 neutral replenish, NOT +15 capital supply
+  assert.ok(!g3.capitalBonusCities.some((item) => item.cityId === 'chengdu'));
+
+  // Combat defense: +10% on chengdu/xuchang/jianye, +0% on luoyang in 228
+  const baseDef = createInitialCities('late_three_kingdoms');
+  const luoyangDef = resolveCombat(
+    'changan',
+    'zhugeliang',
+    50,
+    { ...baseDef.luoyang, owner: 'neutral', troops: 50 },
+    () => 0.5,
+    { scenarioId: 'late_three_kingdoms' }
+  );
+  assert.ok(Math.abs(luoyangDef.defensePower - 50) < 1e-6);
+
+  for (const capId of ['chengdu', 'xuchang', 'jianye'] as const) {
+    const capDef = resolveCombat(
+      'changan',
+      'zhugeliang',
+      50,
+      { ...baseDef[capId], owner: 'neutral', troops: 50 },
+      () => 0.5,
+      { scenarioId: 'late_three_kingdoms' }
+    );
+    assert.ok(Math.abs(capDef.defensePower - 55) < 1e-6, `${capId} should have +10% defense`);
+  }
+});
+
+test('228 Meng Huo [등갑] ambush excludes capitals (chengdu/xuchang/jianye), has +35% def, +15% atk, 1.5x fire vulnerability capped at 80%, and elimination reward', () => {
+  assert.equal(getAttackMultiplier('menghuo'), 1.15);
+  assert.equal(getDefenseMultiplier('menghuo', false), 1.35);
+  assert.ok(Math.abs(getDefenseMultiplier('menghuo', true) - 1.45) < 1e-6);
+
+  const cities = createInitialCities('late_three_kingdoms');
+  // Give zhugeliang 7 cities including ALL 3 capitals (chengdu, xuchang, jianye) with ultra-low troops (1) in rear/front!
+  // Also make hanzhong a rear city (adj: chengdu, changan — both owned by zhugeliang) with 25 troops.
+  const zglCities: CityId[] = [
+    'chengdu',
+    'hanzhong',
+    'changan',
+    'jiangling',
+    'xiangyang',
+    'xuchang',
+    'jianye',
+  ];
+  for (const id of zglCities) {
+    cities[id].owner = 'zhugeliang';
+    cities[id].troops = 80;
+  }
+  // Capitals have only 1 troop (and chengdu is a pure rear city!), yet Meng Huo MUST NEVER spawn on them
+  cities.chengdu.troops = 1;
+  cities.xuchang.troops = 1;
+  cities.jianye.troops = 1;
+  cities.hanzhong.troops = 25; // lowest rear non-capital (adj: chengdu & changan both zhugeliang)
+
+  const trigger = checkAmbushAppearance(cities, 6, false, 'zhugeliang', 'late_three_kingdoms', () => 0.1);
+  assert.equal(trigger.triggered, true);
+  assert.equal(trigger.ambushFaction, 'menghuo');
+  assert.deepEqual(trigger.betrayedCityIds, ['hanzhong']);
+  assert.equal(trigger.cities.chengdu.owner, 'zhugeliang');
+  assert.equal(trigger.cities.xuchang.owner, 'zhugeliang');
+  assert.equal(trigger.cities.jianye.owner, 'zhugeliang');
+  assert.equal(trigger.cities.hanzhong.owner, 'menghuo');
+  const avg = (1 + 1 + 1 + 25 + 80 * 3) / 7;
+  assert.equal(trigger.cities.hanzhong.troops, Math.max(90, Math.round(avg * 1.35)));
+
+  // Standard faction normal fire (30%) -> 1.5x = 45% against Meng Huo
+  trigger.cities.hanzhong.troops = 100;
+  const stdFire = executeFireAttack(trigger.cities, 'chengdu', 'hanzhong', 0, () => 0.5);
+  assert.ok(stdFire);
+  assert.equal(stdFire.vineArmorAmplified, true);
+  assert.equal(stdFire.lossRate, 0.45);
+  assert.equal(stdFire.troopsLost, 45);
+
+  // Lu Xun Southeast Wind great fire (60%) -> 1.5x = 90%, capped at 80% against Meng Huo
+  trigger.cities.chengdu.owner = 'luxun';
+  const luxunWindFire = executeFireAttack(trigger.cities, 'chengdu', 'hanzhong', 0.1, () => 0.9);
+  assert.ok(luxunWindFire);
+  assert.equal(luxunWindFire.grade, 'great');
+  assert.equal(luxunWindFire.vineArmorAmplified, true);
+  assert.equal(luxunWindFire.lossRate, 0.8);
+  assert.equal(luxunWindFire.troopsLost, 80);
+
+  // Elimination message & defeat check
+  assert.ok(formatEliminationRewardMessage('menghuo').includes('남만군'));
+  trigger.cities.hanzhong.owner = 'zhugeliang';
+  assert.equal(hasDefeatedAmbush(true, trigger.cities, 'menghuo'), true);
+});
+
+test('Original 3 scenarios preserve single imperial capital Luoyang (+20/turn, +10% defense) and non-capital chengdu/xuchang/jianye', () => {
+  for (const sid of ['three_kingdoms', 'anti_dongzhuo', 'warlords_195'] as const) {
+    const cfg = getScenarioConfig(sid);
+    assert.deepEqual(cfg.capitalCityIds, ['luoyang']);
+    assert.equal(cfg.capitalSupplyPerTurn, 20);
+    assert.equal(cfg.capitalDefenseBonus, 0.1);
+
+    const cities = createInitialCities(sid);
+    assert.equal(cities.luoyang.isImperial, true);
+    assert.equal(cities.chengdu.isImperial, false);
+    assert.equal(cities.xuchang.isImperial, false);
+    assert.equal(cities.jianye.isImperial, false);
+
+    // Give a non-neutral faction luoyang, chengdu, xuchang, jianye
+    const holder = cfg.majorFactions[0];
+    cities.luoyang.owner = holder;
+    cities.luoyang.troops = 50;
+    cities.chengdu.owner = holder;
+    cities.chengdu.troops = 50;
+    cities.xuchang.owner = holder;
+    cities.xuchang.troops = 50;
+    cities.jianye.owner = holder;
+    cities.jianye.troops = 50;
+
+    const growth = applyEndOfRoundGrowth(cities, sid);
+    // Only luoyang receives +20 capital supply (account for yuanshao +6 in anti_dongzhuo if holder === 'yuanshao')
+    const extraPerCity = holder === 'yuanshao' ? 6 : 0;
+    assert.equal(growth.cities.luoyang.troops, 50 + 20 + extraPerCity);
+    assert.equal(growth.cities.chengdu.troops, 50 + extraPerCity);
+    assert.equal(growth.cities.xuchang.troops, 50 + extraPerCity);
+    assert.equal(growth.cities.jianye.troops, 50 + extraPerCity);
+    assert.equal(growth.luoyangBonusRecipient, holder);
+    assert.deepEqual(growth.capitalBonusCities, [
+      { cityId: 'luoyang', owner: holder, amount: 20 },
+    ]);
+
+    // Defense: luoyang +10%, chengdu +0%
+    const luoyangDef = resolveCombat(
+      'changan',
+      'shu',
+      50,
+      { ...cities.luoyang, owner: 'neutral', troops: 50 },
+      () => 0.5,
+      { scenarioId: sid }
+    );
+    const chengduDef = resolveCombat(
+      'hanzhong',
+      'shu',
+      50,
+      { ...cities.chengdu, owner: 'neutral', troops: 50 },
+      () => 0.5,
+      { scenarioId: sid }
+    );
+    assert.ok(Math.abs(luoyangDef.defensePower - 55) < 1e-6);
+    assert.ok(Math.abs(chengduDef.defensePower - 50) < 1e-6);
+  }
+});

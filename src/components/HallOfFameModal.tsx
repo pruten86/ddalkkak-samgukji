@@ -57,6 +57,14 @@ function getFactionFilterTabs(scenarioFilter: ScenarioFilterTab): Array<{
       { id: 'sunce', label: '손책' },
     ];
   }
+  if (scenarioFilter === 'late_three_kingdoms') {
+    return [
+      { id: 'all', label: '전체 세력' },
+      { id: 'zhugeliang', label: '촉(제갈량)' },
+      { id: 'simayi', label: '위(사마의)' },
+      { id: 'luxun', label: '오(육손)' },
+    ];
+  }
   return [
     { id: 'all', label: '전체 세력' },
     { id: 'wei', label: '위' },
@@ -66,6 +74,9 @@ function getFactionFilterTabs(scenarioFilter: ScenarioFilterTab): Array<{
     { id: 'yuanshao', label: '원소' },
     { id: 'sunjian', label: '손견' },
     { id: 'sunce', label: '손책' },
+    { id: 'zhugeliang', label: '제갈량' },
+    { id: 'simayi', label: '사마의' },
+    { id: 'luxun', label: '육손' },
   ];
 }
 
@@ -179,28 +190,6 @@ function RankCrownIcon({
   );
 }
 
-function mergeRecentEntry(
-  entries: HallOfFameEntry[],
-  recentEntry: HallOfFameEntry | null | undefined,
-  activeFaction: FactionFilterTab,
-  activeScenario: ScenarioFilterTab
-): HallOfFameEntry[] {
-  if (!recentEntry) return entries;
-  if (activeScenario !== 'all' && recentEntry.scenario_id !== activeScenario) return entries;
-  if (activeFaction !== 'all' && recentEntry.faction !== activeFaction) return entries;
-  const alreadyPresent = entries.some(
-    (item) =>
-      item.id === recentEntry.id ||
-      (item.nickname === recentEntry.nickname &&
-        item.score === recentEntry.score &&
-        item.turns === recentEntry.turns &&
-        item.faction === recentEntry.faction &&
-        item.scenario_id === recentEntry.scenario_id)
-  );
-  if (alreadyPresent) return entries;
-  return sortHallOfFameEntries([...entries, recentEntry]);
-}
-
 export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) {
   const [activeScenario, setActiveScenario] = useState<ScenarioFilterTab>('all');
   const [activeFaction, setActiveFaction] = useState<FactionFilterTab>('all');
@@ -210,6 +199,7 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
     isSupabaseConfigured ? 'supabase' : 'local'
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const recentEntryId = recentEntry?.id ?? null;
 
   const factionTabs = useMemo(() => getFactionFilterTabs(activeScenario), [activeScenario]);
 
@@ -229,7 +219,7 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
 
     void fetchHallOfFame(activeFaction, activeScenario).then((res) => {
       if (cancelled) return;
-      setEntries(mergeRecentEntry(res.entries, recentEntry, activeFaction, activeScenario));
+      setEntries(res.entries);
       setSource(res.source);
       setErrorMsg(res.error ?? null);
       setLoading(false);
@@ -238,7 +228,7 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
     return () => {
       cancelled = true;
     };
-  }, [activeFaction, activeScenario, recentEntry]);
+  }, [activeFaction, activeScenario, recentEntryId]);
 
   // Realtime Supabase INSERT subscription
   useEffect(() => {
@@ -366,8 +356,12 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto px-3.5 py-3 sm:px-5">
           {errorMsg && (
-            <p className="mb-3 rounded border border-[#c98b78] bg-[#faece7] px-3 py-2 text-xs text-[#8a2e22]">
-              실시간 서버 연결에 실패하여 로컬 기록을 표시합니다 ({errorMsg})
+            <p
+              role="alert"
+              data-testid="hof-fetch-error"
+              className="mb-3 rounded border border-[#c98b78] bg-[#faece7] px-3 py-2 text-xs font-medium text-[#8a2e22]"
+            >
+              {errorMsg}
             </p>
           )}
 

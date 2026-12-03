@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALL_PLAYABLE_FACTIONS, AMBUSH_FACTIONS } from './data';
+import { ALL_PLAYABLE_FACTIONS, AMBUSH_FACTIONS, FACTIONS } from './data';
 import {
   AMBUSH_TAUNT_LINES,
   EMOTION_BADGES,
   EMOTION_LABELS,
+  LATE3K_PORTRAIT_SHEET_HEIGHT,
+  LATE3K_PORTRAIT_SHEET_URL,
+  LATE3K_PORTRAIT_SHEET_WIDTH,
   LORD_DIALOGUES,
   LUBU_TAUNT_LINES,
   PORTRAIT_CROPS,
@@ -16,9 +19,8 @@ import {
   type LordReactionTrigger,
   type PortraitEmotion,
 } from './portraits';
-import { FACTIONS } from './data';
 
-test('PORTRAIT_CROPS defines valid /portraits-sheet.png crops for all 10 warlords & ambush factions without crossing sheet bounds', () => {
+test('PORTRAIT_CROPS defines valid /portraits-sheet.png crops for all 10 original factions without crossing sheet bounds', () => {
   const keys = [
     'wei',
     'shu',
@@ -35,20 +37,22 @@ test('PORTRAIT_CROPS defines valid /portraits-sheet.png crops for all 10 warlord
   for (const key of keys) {
     const cfg = PORTRAIT_CROPS[key];
     assert.equal(cfg.imageUrl, PORTRAIT_SHEET_URL);
+    assert.equal(cfg.sheetWidth, PORTRAIT_SHEET_WIDTH);
+    assert.equal(cfg.sheetHeight, PORTRAIT_SHEET_HEIGHT);
     assert.ok(cfg.bgPosition.includes('%'));
     assert.ok(cfg.bgSize.includes('%'));
     assert.ok(cfg.ringColor.startsWith('#'));
     assert.ok(cfg.rulerName.length > 0);
-    assert.ok(cfg.cropSize >= 400 && cfg.cropSize <= 540);
+    assert.ok(cfg.cropSize >= 200 && cfg.cropSize <= 280);
     assert.ok(cfg.cx - cfg.cropSize / 2 >= 0);
     assert.ok(cfg.cx + cfg.cropSize / 2 <= PORTRAIT_SHEET_WIDTH);
     assert.ok(cfg.cy - cfg.cropSize / 2 >= 0);
     assert.ok(cfg.cy + cfg.cropSize / 2 <= PORTRAIT_SHEET_HEIGHT);
   }
 
-  // Yellow Turban bottom-right crop must stay well clear of the tiny corner star (~x>3050, y>1200)
+  // Yellow Turban bottom-right crop must stay well clear of the tiny corner star (~x>1525, y>600)
   const yt = PORTRAIT_CROPS.yellow_turban;
-  assert.ok(yt.cy + yt.cropSize / 2 < 1200);
+  assert.ok(yt.cy + yt.cropSize / 2 < 600);
 
   // Updated faction palette separation checks
   assert.equal(FACTIONS.yuanshao.color, '#137a63');
@@ -56,7 +60,32 @@ test('PORTRAIT_CROPS defines valid /portraits-sheet.png crops for all 10 warlord
   assert.equal(FACTIONS.yuanshu.color, '#7e2260');
 });
 
-test('PORTRAIT_SEALS defines Hanja seal fallback portraits for all 10 non-neutral factions', () => {
+test('PORTRAIT_CROPS defines valid /portraits-late3k.png crops for 228 Late Three Kingdoms 4 warlords without bottom-right watermark', () => {
+  const keys = ['zhugeliang', 'simayi', 'luxun', 'menghuo'] as const;
+
+  for (const key of keys) {
+    const cfg = PORTRAIT_CROPS[key];
+    assert.equal(cfg.imageUrl, LATE3K_PORTRAIT_SHEET_URL);
+    assert.equal(cfg.sheetWidth, LATE3K_PORTRAIT_SHEET_WIDTH);
+    assert.equal(cfg.sheetHeight, LATE3K_PORTRAIT_SHEET_HEIGHT);
+    assert.ok(cfg.bgPosition.includes('%'));
+    assert.ok(cfg.bgSize.includes('%'));
+    assert.ok(cfg.ringColor.startsWith('#'));
+    assert.ok(cfg.rulerName.length > 0);
+    assert.ok(cfg.cropSize >= 280 && cfg.cropSize <= 400);
+    assert.ok(cfg.cx - cfg.cropSize / 2 >= 0);
+    assert.ok(cfg.cx + cfg.cropSize / 2 <= LATE3K_PORTRAIT_SHEET_WIDTH);
+    assert.ok(cfg.cy - cfg.cropSize / 2 >= 0);
+    assert.ok(cfg.cy + cfg.cropSize / 2 <= LATE3K_PORTRAIT_SHEET_HEIGHT);
+  }
+
+  // Meng Huo crop must stay well clear of the bottom-right sparkle watermark (x>945, y>935) and secondary star (~x=890, y=880)
+  const mh = PORTRAIT_CROPS.menghuo;
+  assert.ok(mh.cy + mh.cropSize / 2 < 860, `Meng Huo crop bottom (${mh.cy + mh.cropSize / 2}) must avoid watermark`);
+  assert.ok(mh.cx + mh.cropSize / 2 < 950, `Meng Huo crop right (${mh.cx + mh.cropSize / 2}) must avoid watermark`);
+});
+
+test('PORTRAIT_SEALS defines Hanja seal fallback portraits for all 14 non-neutral factions', () => {
   const expectedHanja = {
     wei: '魏',
     shu: '蜀',
@@ -68,6 +97,10 @@ test('PORTRAIT_SEALS defines Hanja seal fallback portraits for all 10 non-neutra
     sunce: '策',
     yellow_turban: '黃',
     yuanshu: '術',
+    zhugeliang: '亮',
+    simayi: '懿',
+    luxun: '遜',
+    menghuo: '獲',
   } as const;
 
   for (const [faction, hanja] of Object.entries(expectedHanja) as Array<
@@ -97,7 +130,7 @@ test('EMOTION_BADGES and EMOTION_LABELS cover all 7 portrait emotions accurately
   }
 });
 
-test('pickLordLine returns non-empty Korean dialogue for all 7 playable factions and ambush taunts cover all 3 ambush factions', () => {
+test('pickLordLine returns non-empty Korean dialogue for all 10 playable factions and ambush taunts cover all 4 ambush factions', () => {
   const triggers: LordReactionTrigger[] = [
     'idle',
     'recruit',
@@ -109,6 +142,9 @@ test('pickLordLine returns non-empty Korean dialogue for all 7 playable factions
     'lubu_spawn',
     'lubu_defeated',
   ];
+
+  assert.equal(ALL_PLAYABLE_FACTIONS.length, 10);
+  assert.equal(AMBUSH_FACTIONS.length, 4);
 
   for (const faction of ALL_PLAYABLE_FACTIONS) {
     for (const trigger of triggers) {
@@ -125,4 +161,5 @@ test('pickLordLine returns non-empty Korean dialogue for all 7 playable factions
 
   assert.ok(LUBU_TAUNT_LINES.againstPlayer.includes('방천화극'));
   assert.ok(LUBU_TAUNT_LINES.againstRival.includes('여포'));
+  assert.ok(AMBUSH_TAUNT_LINES.menghuo.againstPlayer.includes('등갑군'));
 });

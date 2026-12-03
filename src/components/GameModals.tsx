@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { FACTIONS, VICTORY_RANK_GUIDE_TEXT, VICTORY_RANK_STYLES } from '../game/data';
 import { calculateAchievementScore, calculateVictoryRank } from '../game/engine';
-import { AMBUSH_TAUNT_LINES } from '../game/portraits';
+import { AMBUSH_TAUNT_LINES, PORTRAIT_CROPS } from '../game/portraits';
 import { DEFAULT_SCENARIO_ID, getScenarioConfig } from '../game/scenarios';
 import { sound } from '../game/sound';
 import type {
@@ -77,6 +77,15 @@ const AMBUSH_STAGE_THEME: Record<
     subtitleColor: '#f5c7e8',
     tauntBorder: 'rgba(240, 171, 252, 0.4)',
     tauntText: '#fdf2fa',
+  },
+  menghuo: {
+    bgGradient:
+      'radial-gradient(circle at 50% 34%, rgba(212, 107, 8, 0.78) 0%, rgba(114, 52, 6, 0.96) 54%, rgba(40, 17, 3, 1) 100%)',
+    boltColor1: '#fdba74',
+    boltColor2: '#fb923c',
+    subtitleColor: '#fed7aa',
+    tauntBorder: 'rgba(251, 146, 60, 0.45)',
+    tauntText: '#fff7ed',
   },
 };
 
@@ -287,8 +296,8 @@ export function SettlementModal({
   const [previewSharing, setPreviewSharing] = useState(false);
 
   useEffect(() => {
-    void preloadPortraitSheet();
-  }, []);
+    void preloadPortraitSheet(PORTRAIT_CROPS[playerFaction].imageUrl);
+  }, [playerFaction]);
 
   const buildCertificateData = (): CertificateData => ({
     scenarioId,
@@ -333,7 +342,9 @@ export function SettlementModal({
       });
       onRegisteredHof(entry);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : '등록 중 오류가 발생했습니다.');
+      setFormError(
+        err instanceof Error ? err.message : '기록 저장에 실패했습니다. 다시 시도해 주세요.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -347,7 +358,7 @@ export function SettlementModal({
     try {
       const certData = buildCertificateData();
       if (isInAppBrowser()) {
-        await preloadPortraitSheet();
+        await preloadPortraitSheet(PORTRAIT_CROPS[playerFaction].imageUrl);
         const preview = generateCertificatePreviewAsset(certData);
         setCertPreview(preview);
         return;
@@ -582,7 +593,15 @@ export function SettlementModal({
                     <span>{submitting ? '등록 중' : '등록'}</span>
                   </button>
                 </div>
-                {formError && <p className="text-xs font-medium text-[#a82921]">{formError}</p>}
+                {formError && (
+                  <p
+                    role="alert"
+                    data-testid="hof-form-error"
+                    className="text-xs font-medium text-[#a82921]"
+                  >
+                    {formError}
+                  </p>
+                )}
               </form>
             )}
           </div>
@@ -789,17 +808,29 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
                 <strong>징병 (1 AP)</strong>: 선택한 아군 성지에 기본 병력 +35 충원 (세력별 증감 적용).
               </li>
               <li>
-                <strong>출진 / 수송 (1 AP)</strong>: 인접 성지로 병력의 50% / 80% / 95%를 파병 (기본 최소 5명 잔류, 손견은 1명 잔류).
+                <strong>출진 / 수송 (1 AP)</strong>: 인접 성지로 병력의 50% / 80% / 95%를 파병 (기본 최소 5명 잔류, 손견은 1명 잔류 · 제갈량은 턴당 첫 아군 수송 0 AP).
               </li>
               <li>
                 <strong>화공 계략 (턴당 1회)</strong>: 인접 적 성지에 화공을 펼쳐 병력을
                 소멸시킵니다 — 평상시 소규모(30%) <strong>-20%</strong> · 성공(70%){' '}
-                <strong>-30%</strong> (회당 1 AP · 오 세력은 첫 화공 0 AP).{' '}
-                <strong>「적벽의 동남풍」</strong> 발동 시에만 2회 사용 가능하며 소규모가 제외되어
-                성공(70%) <strong>-40%</strong> · 대화재(30%) <strong>-55%</strong>가 발동합니다.
+                <strong>-30%</strong> (회당 1 AP · 손권은 첫 화공 0 AP · 육손은 평상시 -35%/-50% 및 화공 성지 공격 +20%).{' '}
+                <strong>「적벽의 동남풍」</strong> 발동 시 2회 사용 가능하며 성공{' '}
+                <strong>-40%</strong> · 대화재 <strong>-55%</strong>(육손은 -45%/-60%)가 발동합니다. 등갑군(맹획)은 화공 피해 1.5배를 입습니다.
               </li>
               <li>
-                <strong>황성 낙양</strong>: 점령 세력에게 매 턴 추가 병력 +20, 낙양 수성 시 방어력 +10%.
+                {scenario.capitalCityIds.length > 1 ? (
+                  <>
+                    <strong>삼국 수도 (성도·허창·건업)</strong>: 점령 세력에게 성지마다 매 턴 추가
+                    병력 +{scenario.capitalSupplyPerTurn}, 수도 수성 시 방어력 +
+                    {Math.round(scenario.capitalDefenseBonus * 100)}% (낙양은 일반 성지).
+                  </>
+                ) : (
+                  <>
+                    <strong>황성 낙양</strong>: 점령 세력에게 매 턴 추가 병력 +
+                    {scenario.capitalSupplyPerTurn}, 낙양 수성 시 방어력 +
+                    {Math.round(scenario.capitalDefenseBonus * 100)}%.
+                  </>
+                )}
               </li>
             </ul>
           </section>
@@ -835,7 +866,9 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
               <strong>{ambushInfo.name}</strong>이 궐기합니다.{' '}
               {scenario.ambushFaction === 'yellow_turban'
                 ? '황건적은 취약 거점 최대 2곳에서 동시에 봉기합니다. '
-                : ''}
+                : scenario.ambushFaction === 'menghuo'
+                  ? '남만군(맹획)은 삼국 수도(성도·허창·건업)를 제외한 비수도 거점에서만 봉기합니다. '
+                  : ''}
               {ambushInfo.name}을 멸망시키면 통일 시 <strong>+1,500점</strong> 보너스를 받습니다.
             </p>
           </section>

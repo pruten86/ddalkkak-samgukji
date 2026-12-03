@@ -80,39 +80,44 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-let cachedPortraitSheetImg: HTMLImageElement | null = null;
-let portraitSheetLoadPromise: Promise<HTMLImageElement | null> | null = null;
+const cachedPortraitSheets = new Map<string, HTMLImageElement>();
+const portraitSheetLoadPromises = new Map<string, Promise<HTMLImageElement | null>>();
 
 /**
- * Preloads `/portraits-sheet.png` once in browser environments so Canvas certificate
- * generation renders crisp circular portraits with zero flicker.
+ * Preloads the requested portrait sprite sheet once in browser environments so Canvas
+ * certificate generation renders crisp circular portraits with zero flicker.
  */
-export function preloadPortraitSheet(): Promise<HTMLImageElement | null> {
+export function preloadPortraitSheet(
+  imageUrl: string = PORTRAIT_SHEET_URL
+): Promise<HTMLImageElement | null> {
   if (typeof window === 'undefined' || typeof Image === 'undefined') {
     return Promise.resolve(null);
   }
-  if (cachedPortraitSheetImg && cachedPortraitSheetImg.complete && cachedPortraitSheetImg.naturalWidth > 0) {
-    return Promise.resolve(cachedPortraitSheetImg);
+  const cached = cachedPortraitSheets.get(imageUrl);
+  if (cached && cached.complete && cached.naturalWidth > 0) {
+    return Promise.resolve(cached);
   }
-  if (portraitSheetLoadPromise) {
-    return portraitSheetLoadPromise;
+  const existingPromise = portraitSheetLoadPromises.get(imageUrl);
+  if (existingPromise) {
+    return existingPromise;
   }
 
-  portraitSheetLoadPromise = new Promise<HTMLImageElement | null>((resolve) => {
+  const loadPromise = new Promise<HTMLImageElement | null>((resolve) => {
     const img = new Image();
     img.decoding = 'async';
     img.onload = () => {
-      cachedPortraitSheetImg = img;
+      cachedPortraitSheets.set(imageUrl, img);
       resolve(img);
     };
     img.onerror = () => {
-      portraitSheetLoadPromise = null;
+      portraitSheetLoadPromises.delete(imageUrl);
       resolve(null);
     };
-    img.src = PORTRAIT_SHEET_URL;
+    img.src = imageUrl;
   });
 
-  return portraitSheetLoadPromise;
+  portraitSheetLoadPromises.set(imageUrl, loadPromise);
+  return loadPromise;
 }
 
 export function generateCertificateCanvas(
@@ -306,13 +311,13 @@ export function generateCertificateCanvas(
   ctx.fillStyle = faction.color;
   ctx.fill();
 
-  // Circular Lord Portrait (from unified 10-character portrait sheet, with Hanja seal fallback)
+  // Circular Lord Portrait (from matching portrait sheet, with Hanja seal fallback)
   const avatarCx = 204;
   const avatarCy = heroY + 92;
   const avatarR = 58;
   const crop = PORTRAIT_CROPS[data.factionId];
   const seal = PORTRAIT_SEALS[data.factionId];
-  const sheetImage = portraitImg ?? cachedPortraitSheetImg;
+  const sheetImage = portraitImg ?? cachedPortraitSheets.get(crop.imageUrl) ?? null;
 
   ctx.save();
   ctx.beginPath();
@@ -543,7 +548,8 @@ function isAbortError(err: unknown): boolean {
 }
 
 export async function generateCertificateBlob(data: CertificateData): Promise<Blob> {
-  const portraitImg = await preloadPortraitSheet();
+  const sheetUrl = PORTRAIT_CROPS[data.factionId]?.imageUrl ?? PORTRAIT_SHEET_URL;
+  const portraitImg = await preloadPortraitSheet(sheetUrl);
   const canvas = generateCertificateCanvas(data, portraitImg);
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {

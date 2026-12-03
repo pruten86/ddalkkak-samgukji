@@ -16,6 +16,7 @@ interface LordStatusBarProps {
   southeastWindActive?: boolean;
   remainingFireUses?: number;
   fireDamageRangeText?: string;
+  freeTransportUsedThisTurn?: boolean;
 }
 
 export function LordStatusBar({
@@ -31,12 +32,14 @@ export function LordStatusBar({
   southeastWindActive = false,
   remainingFireUses = 0,
   fireDamageRangeText = '20~30%',
+  freeTransportUsedThisTurn = false,
 }: LordStatusBarProps) {
   const factionInfo = FACTIONS[playerFaction];
   const ambushInfo = FACTIONS[ambushFaction];
-  const isWu = playerFaction === 'wu';
-  const wuFireCompleted = remainingFireUses <= 0;
-  const wuFireLabel = wuFireCompleted
+  const isFireSpecialist = playerFaction === 'wu' || playerFaction === 'luxun';
+  const isZhugeLiang = playerFaction === 'zhugeliang';
+  const fireCompleted = remainingFireUses <= 0;
+  const fireBadgeLabel = fireCompleted
     ? '🔥 화공 완료'
     : `🔥 화공 ${fireApCost} AP · -${fireDamageRangeText}`;
 
@@ -76,16 +79,29 @@ export function LordStatusBar({
                 </span>
               </div>
 
-              {isWu && (
+              {isFireSpecialist && (
                 <span
                   data-testid="hud-fire-status"
                   className={`inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-bold whitespace-nowrap sm:text-xs ${
-                    wuFireCompleted
+                    fireCompleted
                       ? 'border-[#cbbba0] bg-[#efe5d3] text-[#7c6d58]'
                       : 'border-[#c94a16]/60 bg-[#fbe9dc] text-[#9e2a22]'
                   }`}
                 >
-                  {wuFireLabel}
+                  {fireBadgeLabel}
+                </span>
+              )}
+
+              {isZhugeLiang && (
+                <span
+                  data-testid="hud-transport-status"
+                  className={`inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-bold whitespace-nowrap sm:text-xs ${
+                    freeTransportUsedThisTurn
+                      ? 'border-[#cbbba0] bg-[#efe5d3] text-[#7c6d58]'
+                      : 'border-[#1e7a53]/60 bg-[#e6f4ec] text-[#14553a]'
+                  }`}
+                >
+                  {freeTransportUsedThisTurn ? '🪵 목우 완료' : '🪵 수송 0 AP'}
                 </span>
               )}
 
@@ -94,7 +110,7 @@ export function LordStatusBar({
                   data-testid="hud-southeast-wind"
                   className="inline-flex shrink-0 items-center gap-1 rounded border border-[#b5382a]/55 bg-[#f8e3db] px-2 py-0.5 text-[11px] font-bold text-[#8f2419] whitespace-nowrap sm:text-xs"
                 >
-                  {isWu
+                  {isFireSpecialist
                     ? remainingFireUses > 0
                       ? `🌬️ 동남풍 · ${remainingFireUses}회 남음`
                       : '🌬️ 동남풍'

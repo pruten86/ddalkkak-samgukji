@@ -7,6 +7,7 @@ export const SCENARIO_ORDER: readonly ScenarioId[] = [
   'three_kingdoms',
   'anti_dongzhuo',
   'warlords_195',
+  'late_three_kingdoms',
 ] as const;
 
 export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
@@ -24,6 +25,9 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
     ambushTitle: '여포의 반란',
     ambushStatusLabel: '여포 출몰 중',
     ambushDefeatLabel: '여포 토벌',
+    capitalCityIds: ['luoyang'],
+    capitalSupplyPerTurn: 20,
+    capitalDefenseBonus: 0.1,
     startingCities: {
       xuchang: { owner: 'wei', troops: 70 },
       xiapi: { owner: 'wei', troops: 55 },
@@ -47,6 +51,9 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
     ambushTitle: '황건적의 대봉기',
     ambushStatusLabel: '황건적 봉기 중',
     ambushDefeatLabel: '황건적 토벌',
+    capitalCityIds: ['luoyang'],
+    capitalSupplyPerTurn: 20,
+    capitalDefenseBonus: 0.1,
     startingCities: {
       changan: { owner: 'dongzhuo', troops: 70 },
       hanzhong: { owner: 'dongzhuo', troops: 55 },
@@ -70,6 +77,9 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
     ambushTitle: '원술의 황제 참칭',
     ambushStatusLabel: '원술 참칭 중',
     ambushDefeatLabel: '원술 토벌',
+    capitalCityIds: ['luoyang'],
+    capitalSupplyPerTurn: 20,
+    capitalDefenseBonus: 0.1,
     startingCities: {
       ye: { owner: 'yuanshao', troops: 70 },
       beiping: { owner: 'yuanshao', troops: 55 },
@@ -79,10 +89,41 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
       kuaiji: { owner: 'sunce', troops: 55 },
     },
   },
+  late_three_kingdoms: {
+    id: 'late_three_kingdoms',
+    year: 228,
+    name: '228 삼국 명장전',
+    tabLabel: '228 삼국 명장전',
+    filterLabel: '삼국 명장전',
+    description:
+      '촉 승상 제갈량, 위 대도독 사마의, 오 대도독 육손. 삼국을 짊어진 세 천재 지략가가 천하의 명운을 걸고 격돌한다.',
+    majorFactions: ['zhugeliang', 'simayi', 'luxun'],
+    defaultFaction: 'zhugeliang',
+    ambushFaction: 'menghuo',
+    ambushTitle: '남만왕 맹획의 봉기',
+    ambushStatusLabel: '남만군 봉기 중',
+    ambushDefeatLabel: '남만군 토벌',
+    capitalCityIds: ['chengdu', 'xuchang', 'jianye'],
+    capitalSupplyPerTurn: 15,
+    capitalDefenseBonus: 0.1,
+    startingCities: {
+      chengdu: { owner: 'zhugeliang', troops: 70 },
+      hanzhong: { owner: 'zhugeliang', troops: 55 },
+      xuchang: { owner: 'simayi', troops: 70 },
+      luoyang: { owner: 'simayi', troops: 55 },
+      jianye: { owner: 'luxun', troops: 70 },
+      chaisang: { owner: 'luxun', troops: 55 },
+    },
+  },
 };
 
 export function isScenarioId(value: unknown): value is ScenarioId {
-  return value === 'three_kingdoms' || value === 'anti_dongzhuo' || value === 'warlords_195';
+  return (
+    value === 'three_kingdoms' ||
+    value === 'anti_dongzhuo' ||
+    value === 'warlords_195' ||
+    value === 'late_three_kingdoms'
+  );
 }
 
 export function normalizeScenarioId(value: unknown): ScenarioId {

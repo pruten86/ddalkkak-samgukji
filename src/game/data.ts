@@ -17,8 +17,16 @@ export const ALL_PLAYABLE_FACTIONS: PlayableFactionId[] = [
   'yuanshao',
   'sunjian',
   'sunce',
+  'zhugeliang',
+  'simayi',
+  'luxun',
 ];
-export const AMBUSH_FACTIONS: AmbushFactionId[] = ['lubu', 'yellow_turban', 'yuanshu'];
+export const AMBUSH_FACTIONS: AmbushFactionId[] = [
+  'lubu',
+  'yellow_turban',
+  'yuanshu',
+  'menghuo',
+];
 
 export const ALL_CITY_IDS: CityId[] = [
   'beiping',
@@ -144,6 +152,51 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     recruitMult: 1.0,
     startSummary: '건업(70) · 회계(55)',
   },
+  zhugeliang: {
+    id: 'zhugeliang',
+    name: '촉 (제갈량)',
+    shortName: '제갈량',
+    ruler: '제갈량',
+    color: '#1e7a53',
+    darkColor: '#135237',
+    softBg: '#e2f3eb',
+    traitName: '목우',
+    traitSummary: '턴당 첫 수송 0 AP · 공격 +10%',
+    attackMult: 1.1,
+    defenseMult: 1.0,
+    recruitMult: 1.0,
+    startSummary: '성도(70) · 한중(55)',
+  },
+  simayi: {
+    id: 'simayi',
+    name: '위 (사마의)',
+    shortName: '사마의',
+    ruler: '사마의',
+    color: '#1d4f82',
+    darkColor: '#123457',
+    softBg: '#e2ecf6',
+    traitName: '낭고',
+    traitSummary: '방어 +15% · 승리 시 손실 30% 경감',
+    attackMult: 1.0,
+    defenseMult: 1.15,
+    recruitMult: 1.0,
+    startSummary: '허창(70) · 낙양(55)',
+  },
+  luxun: {
+    id: 'luxun',
+    name: '오 (육손)',
+    shortName: '육손',
+    ruler: '육손',
+    color: '#c03221',
+    darkColor: '#821f13',
+    softBg: '#fae6e3',
+    traitName: '이릉',
+    traitSummary: '화공 강화(-35/-50%) · 화공 성지 공격 +20%',
+    attackMult: 1.0,
+    defenseMult: 1.0,
+    recruitMult: 1.0,
+    startSummary: '건업(70) · 시상(55)',
+  },
   neutral: {
     id: 'neutral',
     name: '군웅',
@@ -198,6 +251,20 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     traitSummary: '방어 +20% · 매 턴 본진 +20',
     attackMult: 1.0,
     defenseMult: 1.2,
+    recruitMult: 1.0,
+  },
+  menghuo: {
+    id: 'menghuo',
+    name: '남만군 (맹획)',
+    shortName: '남만',
+    ruler: '맹획',
+    color: '#d46b08',
+    darkColor: '#8c4400',
+    softBg: '#fff0dc',
+    traitName: '등갑',
+    traitSummary: '방어 +35% · 공격 +15% · 화공 피해 1.5배',
+    attackMult: 1.15,
+    defenseMult: 1.35,
     recruitMult: 1.0,
   },
 };
@@ -363,6 +430,13 @@ export const DONGZHUO_PLUNDER_TROOPS = 15;
 export const YUANSHAO_TURN_CITY_BONUS = 6;
 export const SUNJIAN_MIN_GARRISON_TROOPS = 1;
 export const YUANSHU_TURN_CAPITAL_BONUS = 20;
+export const SIMAYI_WIN_LOSS_REDUCTION = 0.3;
+export const LUXUN_FIRE_NORMAL_LOSS_RATE = 0.35;
+export const LUXUN_FIRE_GREAT_LOSS_RATE = 0.5;
+export const LUXUN_FIRE_GREAT_THRESHOLD = 0.7;
+export const LUXUN_FIRED_CITY_ATTACK_BONUS = 0.2;
+export const LUXUN_AI_DEFENSE_BONUS = 0.1;
+export const MENGHUO_FIRE_VULNERABILITY_MULT = 1.5;
 export const FIRE_MINOR_LOSS_RATE = 0.2;
 export const FIRE_NORMAL_LOSS_RATE = 0.3;
 export const FIRE_GREAT_LOSS_RATE = 0.45; // Southeast Wind only (+10%p -> 55%)
@@ -380,11 +454,14 @@ export const MAX_AP = 2;
 export function getStartingCityForFaction(faction: PlayableFactionId): CityId {
   switch (faction) {
     case 'shu':
+    case 'zhugeliang':
       return 'chengdu';
     case 'wei':
+    case 'simayi':
       return 'xuchang';
     case 'wu':
     case 'sunce':
+    case 'luxun':
       return 'jianye';
     case 'dongzhuo':
       return 'changan';

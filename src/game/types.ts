@@ -1,4 +1,8 @@
-export type ScenarioId = 'three_kingdoms' | 'anti_dongzhuo' | 'warlords_195';
+export type ScenarioId =
+  | 'three_kingdoms'
+  | 'anti_dongzhuo'
+  | 'warlords_195'
+  | 'late_three_kingdoms';
 
 export type PlayableFactionId =
   | 'shu'
@@ -7,9 +11,12 @@ export type PlayableFactionId =
   | 'dongzhuo'
   | 'yuanshao'
   | 'sunjian'
-  | 'sunce';
+  | 'sunce'
+  | 'zhugeliang'
+  | 'simayi'
+  | 'luxun';
 
-export type AmbushFactionId = 'lubu' | 'yellow_turban' | 'yuanshu';
+export type AmbushFactionId = 'lubu' | 'yellow_turban' | 'yuanshu' | 'menghuo';
 
 export type FactionId = PlayableFactionId | AmbushFactionId | 'neutral';
 
@@ -78,6 +85,9 @@ export interface ScenarioConfig {
   ambushTitle: string;
   ambushStatusLabel: string;
   ambushDefeatLabel: string;
+  capitalCityIds: CityId[];
+  capitalSupplyPerTurn: number;
+  capitalDefenseBonus: number;
   startingCities: Partial<Record<CityId, ScenarioCityOverride>>;
 }
 
@@ -116,6 +126,8 @@ export interface BattleResult {
   attackerWon: boolean;
   remainingTroops: number;
   plunderBonus?: number;
+  lossSaved?: number;
+  fireBonusApplied?: boolean;
 }
 
 export interface MarchArrowEffect {
@@ -187,6 +199,8 @@ export interface GameState {
   fireUsesThisTurn: number;
   maxFireUsesThisTurn: number;
   fireBonusRateThisTurn: number;
+  freeTransportUsedThisTurn: boolean;
+  firedCitiesThisTurn: CityId[];
   cities: Record<CityId, CityState>;
   selectedCityId: CityId | null;
   commandMode: CommandMode;

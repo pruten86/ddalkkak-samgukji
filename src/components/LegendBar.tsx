@@ -26,6 +26,8 @@ export function LegendBar({
     : [...majorOrder, 'neutral'];
 
   const luoyangOwnerName = FACTIONS[luoyang.owner].shortName;
+  const isMultiCapital = scenario.capitalCityIds.length > 1;
+  const capitalDefensePct = Math.round(scenario.capitalDefenseBonus * 100);
 
   return (
     <section
@@ -75,8 +77,11 @@ export function LegendBar({
           })}
         </div>
 
-        {/* Imperial Capital Luoyang indicator (outside map, never overlapping) */}
-        <div className="flex items-center gap-1.5 text-xs text-[#5d4818] sm:text-sm">
+        {/* Scenario Capital Indicator (outside map, never overlapping) */}
+        <div
+          data-testid="legend-capital-info"
+          className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[#5d4818] sm:text-sm"
+        >
           <svg
             viewBox="0 0 20 20"
             className="h-4 w-4 shrink-0"
@@ -89,12 +94,25 @@ export function LegendBar({
               strokeWidth="1.2"
             />
           </svg>
-          <span className="font-semibold whitespace-nowrap">
-            황성 낙양({luoyangOwnerName})
-          </span>
-          <span className="hidden text-xs text-[#6f5a2b] sm:inline whitespace-nowrap">
-            · 매 턴 +20 / 수성 +10%
-          </span>
+          {isMultiCapital ? (
+            <>
+              <span className="font-semibold whitespace-nowrap">
+                삼국 수도 성도·허창·건업
+              </span>
+              <span className="text-xs text-[#6f5a2b] whitespace-nowrap">
+                · 매 턴 +{scenario.capitalSupplyPerTurn} / 수성 +{capitalDefensePct}%
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="font-semibold whitespace-nowrap">
+                황성 낙양({luoyangOwnerName})
+              </span>
+              <span className="hidden text-xs text-[#6f5a2b] sm:inline whitespace-nowrap">
+                · 매 턴 +{scenario.capitalSupplyPerTurn} / 수성 +{capitalDefensePct}%
+              </span>
+            </>
+          )}
         </div>
       </div>
     </section>

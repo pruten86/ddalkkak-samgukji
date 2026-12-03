@@ -35,6 +35,7 @@ import {
   getFireApCost,
   getFireDamageRange,
   getOwnedCities,
+  getTransportApCost,
   hasDefeatedAmbush,
   isMajorEliminationReward,
   planAiAction,
@@ -74,7 +75,13 @@ function createBootGameState(): GameState {
     rawFaction && ALL_PLAYABLE_FACTIONS.includes(rawFaction) && scenario.majorFactions.includes(rawFaction)
       ? rawFaction
       : scenario.defaultFaction;
-  const phase = params.get('autostart') === '1' ? 'playing' : 'splash';
+  const rawPhase = params.get('phase');
+  const phase =
+    params.get('autostart') === '1'
+      ? 'playing'
+      : rawPhase === 'lobby'
+        ? 'lobby'
+        : 'splash';
   const baseState = createInitialGameState(faction, phase, scenarioId);
 
   if (phase === 'playing' && params.get('ambush') === '1') {
@@ -84,7 +91,9 @@ function createBootGameState(): GameState {
         ? ['xuchang', 'xiangyang']
         : ambush === 'yuanshu'
           ? ['hefei']
-          : ['ye'];
+          : ambush === 'menghuo'
+            ? ['changsha']
+            : ['ye'];
     const cities = { ...baseState.cities };
     for (const cid of sampleCities) {
       cities[cid] = {
@@ -434,28 +443,63 @@ export default function App() {
         cur.commandMode === 'march' &&
         selected &&
         selected.owner === cur.playerFaction &&
-        selected.adjacent.includes(targetId) &&
-        cur.ap > 0
+        selected.adjacent.includes(targetId)
       ) {
-        const res = executeMarchOrTransport(cur.cities, selected.id, targetId, cur.marchRatio);
+        const isTransport = target.owner === cur.playerFaction;
+        const actionCost = isTransport
+          ? getTransportApCost(cur.playerFaction, cur.freeTransportUsedThisTurn)
+          : 1;
+        if (cur.ap < actionCost) {
+          sound.playClick();
+          setState((prev) => ({
+            ...prev,
+            selectedCityId: targetId,
+            commandMode: 'idle',
+          }));
+          return;
+        }
+
+        const res = executeMarchOrTransport(
+          cur.cities,
+          selected.id,
+          targetId,
+          cur.marchRatio,
+          Math.random,
+          {
+            playerFaction: cur.playerFaction,
+            firedCitiesThisTurn: cur.firedCitiesThisTurn,
+            scenarioId: cur.scenarioId,
+          }
+        );
         if (!res) return;
 
         if (res.kind === 'transport') {
+          const usedFreeTransport = actionCost === 0;
           sound.playClick();
           spawnArrow(selected.id, targetId, cur.playerFaction, res.sentTroops, 'transport');
-          spawnBurst(targetId, 'recruit', `+${res.sentTroops}`, FACTIONS[cur.playerFaction].color);
+          spawnBurst(
+            targetId,
+            'recruit',
+            `+${res.sentTroops}`,
+            FACTIONS[cur.playerFaction].color,
+            1100,
+            usedFreeTransport ? { subLabel: '목우 0 AP' } : undefined
+          );
 
           const logEntry: ChronicleEntry = {
             id: uid('log'),
             turn: cur.turn,
-            text: `${selected.name} → ${target.name} 병력 ${res.sentTroops}명 수송`,
+            text: `${selected.name} → ${target.name} 병력 ${res.sentTroops}명 수송${
+              usedFreeTransport ? ' (목우 0 AP)' : ''
+            }`,
             faction: cur.playerFaction,
           };
 
           setState((prev) => ({
             ...prev,
             cities: res.cities,
-            ap: prev.ap - 1,
+            ap: prev.ap - actionCost,
+            freeTransportUsedThisTurn: prev.freeTransportUsedThisTurn || usedFreeTransport,
             selectedCityId: targetId,
             commandMode: 'idle',
             chronicle: [logEntry, ...prev.chronicle].slice(0, 30),
@@ -466,6 +510,21 @@ export default function App() {
         // Battle!
         const battle = res.battle!;
         const finalCapturedTroops = battle.remainingTroops + (battle.plunderBonus ?? 0);
+        const battleBonusTags: string[] = [];
+        if (battle.plunderBonus) battleBonusTags.push(`폭정 약탈 +${battle.plunderBonus}`);
+        if (battle.lossSaved) battleBonusTags.push(`낭고 손실 경감 +${battle.lossSaved}`);
+        if (battle.fireBonusApplied) battleBonusTags.push('이릉 화공 +20%');
+
+        const burstSubLabel = battle.attackerWon
+          ? battle.plunderBonus
+            ? `약탈 +${battle.plunderBonus}`
+            : battle.lossSaved
+              ? `낭고 +${battle.lossSaved}`
+              : battle.fireBonusApplied
+                ? '이릉 +20%'
+                : undefined
+          : undefined;
+
         sound.playClash();
         triggerShake();
         spawnArrow(selected.id, targetId, cur.playerFaction, res.sentTroops, 'attack');
@@ -475,9 +534,7 @@ export default function App() {
           battle.attackerWon ? '점령!' : '격퇴됨',
           battle.attackerWon ? FACTIONS[cur.playerFaction].color : '#a82921',
           1100,
-          battle.attackerWon && battle.plunderBonus
-            ? { subLabel: `약탈 +${battle.plunderBonus}` }
-            : undefined
+          burstSubLabel ? { subLabel: burstSubLabel } : undefined
         );
 
         const outcome = checkOutcome(res.cities, cur.playerFaction);
@@ -496,13 +553,15 @@ export default function App() {
           ? formatEliminationRewardMessage(battle.defenderFaction)
           : null;
 
-        const plunderText = battle.plunderBonus ? ` · 폭정 약탈 +${battle.plunderBonus}` : '';
+        const bonusText = battleBonusTags.length > 0 ? ` · ${battleBonusTags.join(' · ')}` : '';
         const logEntry: ChronicleEntry = {
           id: uid('log'),
           turn: cur.turn,
           text: battle.attackerWon
-            ? `${selected.name}군(${res.sentTroops}명)이 ${target.name}을(를) 점령했습니다! (잔여 ${finalCapturedTroops}${plunderText})`
-            : `${target.name} 공격이 실패했습니다 (수비 잔여 ${battle.remainingTroops})`,
+            ? `${selected.name}군(${res.sentTroops}명)이 ${target.name}을(를) 점령했습니다! (잔여 ${finalCapturedTroops}${bonusText})`
+            : `${target.name} 공격이 실패했습니다 (수비 잔여 ${battle.remainingTroops}${
+                battle.fireBonusApplied ? ' · 이릉 +20%' : ''
+              })`,
           faction: cur.playerFaction,
           highlight: 'battle',
         };
@@ -533,6 +592,7 @@ export default function App() {
             eliminationRewardText ? 2600 : 1500,
             eliminationRewardText ?? undefined
           );
+          const cutInExtras = battleBonusTags.length > 0 ? ` (${battleBonusTags.join(', ')})` : '';
           showBattleCutIn({
             kind: 'capture',
             cityName: target.name,
@@ -541,9 +601,7 @@ export default function App() {
             attackerEmotion: 'victory',
             defenderEmotion: 'defeat',
             headline: `⚔️ ${target.name} 점령!`,
-            subline: battle.plunderBonus
-              ? `${FACTIONS[battle.attackerFaction].ruler} 승 · 잔여 ${finalCapturedTroops}명 (약탈 +${battle.plunderBonus})`
-              : `${FACTIONS[battle.attackerFaction].ruler} 승 · 잔여 ${battle.remainingTroops}명`,
+            subline: `${FACTIONS[battle.attackerFaction].ruler} 승 · 잔여 ${finalCapturedTroops}명${cutInExtras}`,
           });
         } else {
           triggerLordReaction('defeat', 'attack_lose', 1500);
@@ -608,6 +666,9 @@ export default function App() {
 
         const lossPct = Math.round(res.lossRate * 100);
         const costTag = fireCost === 0 ? '0 AP' : '1 AP';
+        const vineArmorNotice = res.vineArmorAmplified
+          ? ' 등갑군에 불길이 번져 피해가 폭증했다!'
+          : '';
         const firePresentation =
           res.grade === 'great'
             ? {
@@ -615,8 +676,10 @@ export default function App() {
                 burstColor: '#b91c1c',
                 burstDuration: 1550,
                 cutInHeadline: `🔥🔥 ${target.name} 대화재! -${lossPct}%`,
-                cutInSubline: `맹렬한 화마로 적 병력 -${res.troopsLost}명 괴멸! (${costTag})`,
-                logText: `🔥 [대화재!] ${selected.name} → ${target.name} 화공 대성공(-${lossPct}%, ${costTag})! 적 병력 ${res.troopsLost}명을 불태웠습니다!`,
+                cutInSubline: res.vineArmorAmplified
+                  ? `등갑군에 불길이 번져 피해가 폭증했다! (-${res.troopsLost}명)`
+                  : `맹렬한 화마로 적 병력 -${res.troopsLost}명 괴멸! (${costTag})`,
+                logText: `🔥 [대화재!] ${selected.name} → ${target.name} 화공 대성공(-${lossPct}%, ${costTag})! 적 병력 ${res.troopsLost}명을 불태웠습니다!${vineArmorNotice}`,
                 logHighlight: 'great_fire' as const,
               }
             : res.grade === 'minor'
@@ -625,18 +688,22 @@ export default function App() {
                   burstColor: '#c9641c',
                   burstDuration: 1250,
                   cutInHeadline: `🔥 ${target.name} 화공(소규모) -${lossPct}%`,
-                  cutInSubline: `적 병력 -${res.troopsLost}명 감소 (${costTag})`,
-                  logText: `${selected.name} → ${target.name} 화공(소규모 -${lossPct}%, ${costTag})으로 적 병력 ${res.troopsLost}명을 줄였습니다.`,
-                  logHighlight: 'battle' as const,
+                  cutInSubline: res.vineArmorAmplified
+                    ? `등갑군에 불길이 번져 피해가 폭증했다! (-${res.troopsLost}명)`
+                    : `적 병력 -${res.troopsLost}명 감소 (${costTag})`,
+                  logText: `${selected.name} → ${target.name} 화공(소규모 -${lossPct}%, ${costTag})으로 적 병력 ${res.troopsLost}명을 줄였습니다.${vineArmorNotice}`,
+                  logHighlight: res.vineArmorAmplified ? ('great_fire' as const) : ('battle' as const),
                 }
               : {
                   burstLabel: `화공 성공 -${lossPct}%`,
                   burstColor: '#d9480f',
                   burstDuration: 1300,
                   cutInHeadline: `🔥 ${target.name} 화공 성공! -${lossPct}%`,
-                  cutInSubline: `적 병력 -${res.troopsLost}명 소멸 (${costTag})`,
-                  logText: `${selected.name} → ${target.name} 화공 성공(-${lossPct}%, ${costTag})! 적 병력 ${res.troopsLost}명을 소멸시켰습니다.`,
-                  logHighlight: 'battle' as const,
+                  cutInSubline: res.vineArmorAmplified
+                    ? `등갑군에 불길이 번져 피해가 폭증했다! (-${res.troopsLost}명)`
+                    : `적 병력 -${res.troopsLost}명 소멸 (${costTag})`,
+                  logText: `${selected.name} → ${target.name} 화공 성공(-${lossPct}%, ${costTag})! 적 병력 ${res.troopsLost}명을 소멸시켰습니다.${vineArmorNotice}`,
+                  logHighlight: res.vineArmorAmplified ? ('great_fire' as const) : ('battle' as const),
                 };
 
         sound.playFire();
@@ -648,14 +715,14 @@ export default function App() {
           firePresentation.burstColor,
           firePresentation.burstDuration,
           {
-            subLabel: `-${res.troopsLost}명`,
-            fireGrade: res.grade,
+            subLabel: res.vineArmorAmplified ? `-${res.troopsLost}명 · 등갑 1.5배` : `-${res.troopsLost}명`,
+            fireGrade: res.vineArmorAmplified ? 'great' : res.grade,
           }
         );
         triggerLordReaction('fire', 'fire', 1600);
         showBattleCutIn({
           kind: 'fire',
-          fireGrade: res.grade,
+          fireGrade: res.vineArmorAmplified ? 'great' : res.grade,
           cityName: target.name,
           attackerFaction: cur.playerFaction,
           defenderFaction: target.owner,
@@ -678,6 +745,9 @@ export default function App() {
           cities: res.cities,
           ap: prev.ap - fireCost,
           fireUsesThisTurn: prev.fireUsesThisTurn + 1,
+          firedCitiesThisTurn: prev.firedCitiesThisTurn.includes(targetId)
+            ? prev.firedCitiesThisTurn
+            : [...prev.firedCitiesThisTurn, targetId],
           commandMode: 'idle',
           chronicle: [logEntry, ...prev.chronicle].slice(0, 30),
           stats: {
@@ -737,13 +807,26 @@ export default function App() {
       for (let step = 0; step < MAX_AP; step++) {
         if (aiAbortRef.current !== runToken) return;
 
-        const plan = planAiAction(workingCities, aiFaction, ambushTargetFaction);
+        const plan = planAiAction(
+          workingCities,
+          aiFaction,
+          ambushTargetFaction,
+          playerFaction,
+          startSnap.scenarioId
+        );
         if (!plan) break;
 
         if (plan.type === 'attack') {
           const fromName = workingCities[plan.fromId].name;
           const toName = workingCities[plan.toId].name;
-          const res = executeMarchOrTransport(workingCities, plan.fromId, plan.toId, plan.ratio);
+          const res = executeMarchOrTransport(
+            workingCities,
+            plan.fromId,
+            plan.toId,
+            plan.ratio,
+            Math.random,
+            { playerFaction, scenarioId: startSnap.scenarioId }
+          );
           if (res && res.battle) {
             spawnArrow(plan.fromId, plan.toId, aiFaction, res.sentTroops, 'attack', 550);
             await delay(300);
@@ -851,17 +934,20 @@ export default function App() {
 
     if (aiAbortRef.current !== runToken) return;
 
-    const growth = applyEndOfRoundGrowth(workingCities);
+    const growth = applyEndOfRoundGrowth(workingCities, startSnap.scenarioId);
     workingCities = growth.cities;
-    if (growth.luoyangBonusRecipient) {
-      spawnBurst('luoyang', 'recruit', '+20 황성', '#b8860b', 1000);
+    const capitalBurstIds = new Set<CityId>();
+    const capitalBurstTag = scenario.capitalCityIds.length > 1 ? '수도' : '황성';
+    for (const item of growth.capitalBonusCities) {
+      capitalBurstIds.add(item.cityId);
+      spawnBurst(item.cityId, 'recruit', `+${item.amount} ${capitalBurstTag}`, '#b8860b', 1000);
     }
     for (const cid of growth.yuanshaoBonusCities) {
-      if (cid !== 'luoyang') {
+      if (!capitalBurstIds.has(cid)) {
         spawnBurst(cid, 'recruit', '+6 명문', FACTIONS.yuanshao.color, 900);
       }
     }
-    if (growth.yuanshuBonusCityId && growth.yuanshuBonusCityId !== 'luoyang') {
+    if (growth.yuanshuBonusCityId && !capitalBurstIds.has(growth.yuanshuBonusCityId)) {
       spawnBurst(growth.yuanshuBonusCityId, 'recruit', '+20 옥새', FACTIONS.yuanshu.color, 1000);
     }
 
@@ -895,7 +981,9 @@ export default function App() {
           ? '황건 봉기!'
           : spawnedFaction === 'yuanshu'
             ? '원술 참칭!'
-            : '여포 출현!';
+            : spawnedFaction === 'menghuo'
+              ? '남만 봉기!'
+              : '여포 출현!';
 
       sound.playLuBuAlert();
       triggerShake();
@@ -974,6 +1062,8 @@ export default function App() {
       fireUsesThisTurn: 0,
       maxFireUsesThisTurn: nextMaxFireUses,
       fireBonusRateThisTurn: nextFireBonusRate,
+      freeTransportUsedThisTurn: false,
+      firedCitiesThisTurn: [],
       cities: workingCities,
       selectedCityId: nextSelected,
       lubuSpawned: nextAmbushSpawned,
@@ -1069,7 +1159,7 @@ export default function App() {
     [state.cities, state.playerFaction]
   );
   const remainingFireUses = Math.max(0, state.maxFireUsesThisTurn - state.fireUsesThisTurn);
-  const fireRange = getFireDamageRange(state.fireBonusRateThisTurn);
+  const fireRange = getFireDamageRange(state.fireBonusRateThisTurn, state.playerFaction);
   const fireDamageRangeText = `${fireRange.minPct}~${fireRange.maxPct}%`;
   const nextFireApCost = getFireApCost(state.playerFaction, state.fireUsesThisTurn);
   const southeastWindActive = state.maxFireUsesThisTurn > BASE_MAX_FIRE_USES;
@@ -1280,6 +1370,7 @@ export default function App() {
         southeastWindActive={southeastWindActive}
         remainingFireUses={remainingFireUses}
         fireDamageRangeText={fireDamageRangeText}
+        freeTransportUsedThisTurn={state.freeTransportUsedThisTurn}
       />
 
       {/* Main Playfield */}
@@ -1293,8 +1384,12 @@ export default function App() {
             />
           )}
           <StrategyMap
+            scenarioId={state.scenarioId}
             cities={state.cities}
             playerFaction={state.playerFaction}
+            ap={state.ap}
+            freeTransportUsedThisTurn={state.freeTransportUsedThisTurn}
+            firedCitiesThisTurn={state.firedCitiesThisTurn}
             selectedCityId={state.selectedCityId}
             commandMode={state.commandMode}
             marchRatio={state.marchRatio}
@@ -1307,6 +1402,7 @@ export default function App() {
 
         <div className="px-1.5 sm:px-0">
           <CommandPanel
+            scenarioId={state.scenarioId}
             selectedCity={selectedCity}
             cities={state.cities}
             playerFaction={state.playerFaction}
@@ -1316,6 +1412,7 @@ export default function App() {
             fireUsesThisTurn={state.fireUsesThisTurn}
             maxFireUsesThisTurn={state.maxFireUsesThisTurn}
             fireBonusRateThisTurn={state.fireBonusRateThisTurn}
+            freeTransportUsedThisTurn={state.freeTransportUsedThisTurn}
             isAiTurn={state.isAiTurn}
             activeAiFaction={state.activeAiFaction}
             chronicle={state.chronicle}

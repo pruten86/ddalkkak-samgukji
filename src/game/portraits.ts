@@ -24,15 +24,23 @@ export type SpritePortraitFactionId = Exclude<FactionId, 'neutral'>;
 export type SealPortraitFactionId = SpritePortraitFactionId;
 
 export const PORTRAIT_SHEET_URL = '/portraits-sheet.png';
-export const PORTRAIT_SHEET_WIDTH = 3168;
-export const PORTRAIT_SHEET_HEIGHT = 1344;
+export const PORTRAIT_SHEET_WIDTH = 1584;
+export const PORTRAIT_SHEET_HEIGHT = 672;
+
+export const LATE3K_PORTRAIT_SHEET_URL = '/portraits-late3k.png';
+export const LATE3K_PORTRAIT_SHEET_WIDTH = 1024;
+export const LATE3K_PORTRAIT_SHEET_HEIGHT = 1024;
 
 export interface PortraitCropConfig {
   /** Source artwork path inside /public */
   imageUrl: string;
-  /** Exact source center X in natural pixels (0..PORTRAIT_SHEET_WIDTH) */
+  /** Natural pixel width of the referenced sprite sheet */
+  sheetWidth: number;
+  /** Natural pixel height of the referenced sprite sheet */
+  sheetHeight: number;
+  /** Exact source center X in natural pixels (0..sheetWidth) */
   cx: number;
-  /** Exact source center Y in natural pixels (0..PORTRAIT_SHEET_HEIGHT) */
+  /** Exact source center Y in natural pixels (0..sheetHeight) */
   cy: number;
   /** Square crop diameter in natural pixels mapped 1:1 to the circular avatar */
   cropSize: number;
@@ -66,6 +74,9 @@ export interface PortraitSealConfig {
 }
 
 function createSheetCrop(params: {
+  imageUrl?: string;
+  sheetWidth?: number;
+  sheetHeight?: number;
   cx: number;
   cy: number;
   cropSize: number;
@@ -73,13 +84,25 @@ function createSheetCrop(params: {
   backdropColor: string;
   rulerName: string;
 }): PortraitCropConfig {
-  const { cx, cy, cropSize, ringColor, backdropColor, rulerName } = params;
-  const posX = ((cx - cropSize / 2) / (PORTRAIT_SHEET_WIDTH - cropSize)) * 100;
-  const posY = ((cy - cropSize / 2) / (PORTRAIT_SHEET_HEIGHT - cropSize)) * 100;
-  const sizeX = (PORTRAIT_SHEET_WIDTH / cropSize) * 100;
+  const {
+    imageUrl = PORTRAIT_SHEET_URL,
+    sheetWidth = PORTRAIT_SHEET_WIDTH,
+    sheetHeight = PORTRAIT_SHEET_HEIGHT,
+    cx,
+    cy,
+    cropSize,
+    ringColor,
+    backdropColor,
+    rulerName,
+  } = params;
+  const posX = ((cx - cropSize / 2) / (sheetWidth - cropSize)) * 100;
+  const posY = ((cy - cropSize / 2) / (sheetHeight - cropSize)) * 100;
+  const sizeX = (sheetWidth / cropSize) * 100;
 
   return {
-    imageUrl: PORTRAIT_SHEET_URL,
+    imageUrl,
+    sheetWidth,
+    sheetHeight,
     cx,
     cy,
     cropSize,
@@ -92,90 +115,138 @@ function createSheetCrop(params: {
 }
 
 /**
- * Unified 5x2 portrait sheet crop coordinates for public/portraits-sheet.png (3168 x 1344).
- * Row 1 (top, L->R): wei, shu, wu, lubu, dongzhuo
- * Row 2 (bottom, L->R): yuanshao, sunjian, sunce, yuanshu, yellow_turban
+ * Portrait sheet crop coordinates:
+ * - Main 5x2 sheet public/portraits-sheet.png (1584 x 672):
+ *   Row 1 (L->R): wei, shu, wu, lubu, dongzhuo
+ *   Row 2 (L->R): yuanshao, sunjian, sunce, yuanshu, yellow_turban
+ * - Late Three Kingdoms 2x2 sheet public/portraits-late3k.png (1024 x 1024):
+ *   Row 1 (L->R): zhugeliang, simayi
+ *   Row 2 (L->R): luxun, menghuo
  */
 export const PORTRAIT_CROPS: Record<SpritePortraitFactionId, PortraitCropConfig> = {
   wei: createSheetCrop({
-    cx: 378,
-    cy: 295,
-    cropSize: 450,
+    cx: 189,
+    cy: 147.5,
+    cropSize: 225,
     ringColor: '#255a8a',
     backdropColor: '#f3e5c8',
     rulerName: '조조',
   }),
   shu: createSheetCrop({
-    cx: 968,
-    cy: 292,
-    cropSize: 440,
+    cx: 484,
+    cy: 146,
+    cropSize: 220,
     ringColor: '#2e7d4f',
     backdropColor: '#f3e5c8',
     rulerName: '유비',
   }),
   wu: createSheetCrop({
-    cx: 1580,
-    cy: 298,
-    cropSize: 450,
+    cx: 790,
+    cy: 149,
+    cropSize: 225,
     ringColor: '#b5382a',
     backdropColor: '#f3e5c8',
     rulerName: '손권',
   }),
   lubu: createSheetCrop({
-    cx: 2188,
-    cy: 310,
-    cropSize: 510,
+    cx: 1094,
+    cy: 155,
+    cropSize: 255,
     ringColor: '#581c5c',
     backdropColor: '#f3e5c8',
     rulerName: '여포',
   }),
   dongzhuo: createSheetCrop({
-    cx: 2806,
-    cy: 330,
-    cropSize: 460,
+    cx: 1403,
+    cy: 165,
+    cropSize: 230,
     ringColor: '#4a192c',
     backdropColor: '#f3e5c8',
     rulerName: '동탁',
   }),
   yuanshao: createSheetCrop({
-    cx: 376,
-    cy: 940,
-    cropSize: 475,
+    cx: 188,
+    cy: 470,
+    cropSize: 237.5,
     ringColor: '#137a63',
     backdropColor: '#f3e5c8',
     rulerName: '원소',
   }),
   sunjian: createSheetCrop({
-    cx: 988,
-    cy: 948,
-    cropSize: 480,
+    cx: 494,
+    cy: 474,
+    cropSize: 240,
     ringColor: '#c84b31',
     backdropColor: '#f3e5c8',
     rulerName: '손견',
   }),
   sunce: createSheetCrop({
-    cx: 1605,
-    cy: 955,
-    cropSize: 485,
+    cx: 802.5,
+    cy: 477.5,
+    cropSize: 242.5,
     ringColor: '#d94826',
     backdropColor: '#f3e5c8',
     rulerName: '손책',
   }),
   yuanshu: createSheetCrop({
-    cx: 2198,
-    cy: 945,
-    cropSize: 505,
+    cx: 1099,
+    cy: 472.5,
+    cropSize: 252.5,
     ringColor: '#7e2260',
     backdropColor: '#f3e5c8',
     rulerName: '원술',
   }),
   yellow_turban: createSheetCrop({
-    cx: 2826,
-    cy: 965,
-    cropSize: 445,
+    cx: 1413,
+    cy: 482.5,
+    cropSize: 222.5,
     ringColor: '#8a5a00',
     backdropColor: '#f3e5c8',
     rulerName: '장각',
+  }),
+  zhugeliang: createSheetCrop({
+    imageUrl: LATE3K_PORTRAIT_SHEET_URL,
+    sheetWidth: LATE3K_PORTRAIT_SHEET_WIDTH,
+    sheetHeight: LATE3K_PORTRAIT_SHEET_HEIGHT,
+    cx: 260,
+    cy: 198,
+    cropSize: 340,
+    ringColor: '#1e7a53',
+    backdropColor: '#f3e5c8',
+    rulerName: '제갈량',
+  }),
+  simayi: createSheetCrop({
+    imageUrl: LATE3K_PORTRAIT_SHEET_URL,
+    sheetWidth: LATE3K_PORTRAIT_SHEET_WIDTH,
+    sheetHeight: LATE3K_PORTRAIT_SHEET_HEIGHT,
+    cx: 792,
+    cy: 212,
+    cropSize: 335,
+    ringColor: '#1d4f82',
+    backdropColor: '#f3e5c8',
+    rulerName: '사마의',
+  }),
+  luxun: createSheetCrop({
+    imageUrl: LATE3K_PORTRAIT_SHEET_URL,
+    sheetWidth: LATE3K_PORTRAIT_SHEET_WIDTH,
+    sheetHeight: LATE3K_PORTRAIT_SHEET_HEIGHT,
+    cx: 264,
+    cy: 676,
+    cropSize: 330,
+    ringColor: '#c03221',
+    backdropColor: '#f3e5c8',
+    rulerName: '육손',
+  }),
+  menghuo: createSheetCrop({
+    imageUrl: LATE3K_PORTRAIT_SHEET_URL,
+    sheetWidth: LATE3K_PORTRAIT_SHEET_WIDTH,
+    sheetHeight: LATE3K_PORTRAIT_SHEET_HEIGHT,
+    cx: 776,
+    cy: 682,
+    cropSize: 330,
+    ringColor: '#d46b08',
+    backdropColor: '#f3e5c8',
+    rulerName: '맹획',
   }),
 };
 
@@ -272,6 +343,42 @@ export const PORTRAIT_SEALS: Record<SealPortraitFactionId, PortraitSealConfig> =
     glyphColor: '#fdf0f8',
     innerBorderColor: 'rgba(253, 224, 243, 0.58)',
     rulerName: '원술',
+  },
+  zhugeliang: {
+    hanja: '亮',
+    bgColor: '#259164',
+    darkColor: '#135237',
+    ringColor: '#1e7a53',
+    glyphColor: '#f1fbf6',
+    innerBorderColor: 'rgba(226, 250, 238, 0.58)',
+    rulerName: '제갈량',
+  },
+  simayi: {
+    hanja: '懿',
+    bgColor: '#25629e',
+    darkColor: '#123457',
+    ringColor: '#1d4f82',
+    glyphColor: '#eff6fc',
+    innerBorderColor: 'rgba(224, 239, 255, 0.58)',
+    rulerName: '사마의',
+  },
+  luxun: {
+    hanja: '遜',
+    bgColor: '#d43d2a',
+    darkColor: '#821f13',
+    ringColor: '#c03221',
+    glyphColor: '#fff4f2',
+    innerBorderColor: 'rgba(255, 232, 226, 0.58)',
+    rulerName: '육손',
+  },
+  menghuo: {
+    hanja: '獲',
+    bgColor: '#e57b14',
+    darkColor: '#8c4400',
+    ringColor: '#d46b08',
+    glyphColor: '#fff7eb',
+    innerBorderColor: 'rgba(255, 238, 212, 0.6)',
+    rulerName: '맹획',
   },
 };
 
@@ -563,6 +670,117 @@ export const LORD_DIALOGUES: Record<PlayableFactionId, Record<LordReactionTrigge
       '참칭 황제 원술을 완전히 격파했다! 이제 천하는 소패왕의 것이다!',
     ],
   },
+  zhugeliang: {
+    idle: [
+      '목우유마로 군량을 실어 나르고, 기산으로 북벌의 깃발을 올리리라.',
+      '턴당 첫 수송은 행동력이 들지 않으니 전선으로 병력을 집중하시오.',
+      '신묘한 계책과 치밀한 보급이 곧 천하통일의 길입니다.',
+    ],
+    recruit: [
+      '한실 부흥의 대의를 받들어 정예병이 속속 집결했소.',
+      '군량과 병력이 넉넉하니 이제 북벌의 묘수를 펼칠 때요.',
+    ],
+    attack_win: [
+      '모든 것이 출사표의 계책대로 흘러갔소! 다음 요충지를 취하시오.',
+      '지략으로 성문을 열었노라. 군율을 엄히 하고 전선을 다지시오.',
+    ],
+    attack_lose: [
+      '잠시 수읽기가 어긋났군… 목우 보급으로 전열을 재정비하겠소.',
+      '서두를 것 없소. 병력을 한곳에 모아 다시 허를 찌르리다.',
+    ],
+    defend_win: [
+      '팔진도의 수비를 어찌 뚫겠소? 적은 빈손으로 물러났소이다.',
+      '견고한 방어선 앞에 적의 공세가 허무히 꺾였구려.',
+    ],
+    defend_lose: [
+      '가정처럼 요충을 내주고 말았군… 즉시 반격해 수복하겠소!',
+      '물러난 땅은 반드시 더 치밀한 계책으로 되찾아 오리다.',
+    ],
+    fire: [
+      '바람과 불길이 계책대로 움직였소! 적진이 혼란에 빠졌구려.',
+      '호로곡의 화염처럼 적의 군세를 단숨에 태워 버렸소!',
+    ],
+    lubu_spawn: [
+      '남만왕 맹획이 등갑군을 이끌고 봉기했소! 등갑은 불에 약하니 화공으로 응징하시오!',
+    ],
+    lubu_defeated: [
+      '칠종칠금 끝에 남만군을 완전히 평정했소! 이제 중원 통일에 매진합시다!',
+    ],
+  },
+  simayi: {
+    idle: [
+      '낭고의 눈으로 기다리라. 버티고 또 버티는 자가 끝내 천하를 삼킨다.',
+      '서두르는 자가 먼저 무너지는 법. 철벽 수비 뒤 승전으로 병력을 보전하라.',
+      '제갈량과 육손이 제아무리 날뛰어도 최후의 승자는 나 사마의다.',
+    ],
+    recruit: [
+      '조용히, 그러나 확실하게 대군이 모이고 있군. 때를 기다려라.',
+      '정예 병력을 비축했다. 적의 숨통을 끊을 순간이 가까워진다.',
+    ],
+    attack_win: [
+      '후후… 손실을 최소화하고 성지를 취했다. 완벽한 계산이로군.',
+      '기다린 보람이 있군. 아군 병력을 온전히 남긴 깔끔한 승리다.',
+    ],
+    attack_lose: [
+      '무리할 필요 없다. 물러나 성벽을 지키면 지치는 쪽은 저들이다.',
+      '잠시 주춤했을 뿐… 다음 기회는 결코 놓치지 않으마.',
+    ],
+    defend_win: [
+      '하하, 내 수비선을 뚫으려 들다니 어리석기 짝이 없군!',
+      '천 리 성벽이 꿈쩍도 하지 않는다. 적의 기세가 꺾였군!',
+    ],
+    defend_lose: [
+      '흥… 잠시 내어준 성지일 뿐. 두 배로 되돌려 받아주마.',
+      '방심은 여기까지다. 냉정하게 전열을 수습해 반격하라.',
+    ],
+    fire: [
+      '불길로 적의 예봉을 꺾어놓았다. 이제 천천히 숨통을 조여라.',
+      '혼란에 빠진 적진이 가관이군. 계산대로다.',
+    ],
+    lubu_spawn: [
+      '남만 등갑군이 후방을 쳤군… 화공으로 갑옷째 태워버려라!',
+    ],
+    lubu_defeated: [
+      '남만군마저 정리되었다. 천하의 판세는 이미 내 손바닥 안이다.',
+    ],
+  },
+  luxun: {
+    idle: [
+      '이릉의 화공을 기억하는가. 불길로 성을 태운 뒤 단숨에 베어 넘기리라!',
+      '먼저 화공으로 적진을 불태우고, 불타는 성지를 덮쳐 승부를 가르시오.',
+      '붉은 깃발과 거센 화염으로 천하 삼분의 판도를 뒤집겠소.',
+    ],
+    recruit: [
+      '강동의 정예가 집결했소! 화공과 맹공으로 전선을 돌파합시다.',
+      '병력이 충원되었으니 이제 이릉의 전법을 펼칠 차례요.',
+    ],
+    attack_win: [
+      '불길에 흔들린 적진은 종잇장처럼 무너지는 법! 통쾌한 승리요!',
+      '계책과 기동이 완벽히 맞물렸소! 이 기세로 중원을 장악합시다!',
+    ],
+    attack_lose: [
+      '단단한 수비로군… 다음에는 반드시 화공으로 먼저 태운 뒤 들이치겠소.',
+      '잠시 물러나 화공의 기회를 노립시다. 불길이 모든 것을 바꿀 것이오.',
+    ],
+    defend_win: [
+      '강동의 방어선을 얕본 대가다! 적의 공세를 멋지게 막아냈소!',
+      '수성에 성공했소! 이제 이릉의 화염으로 되갚아 줄 차례요.',
+    ],
+    defend_lose: [
+      '성지를 잃었소… 즉시 화공과 반격으로 되찾아 오겠소!',
+      '물러선 자리에 반드시 불길을 안겨주고 수복하리다.',
+    ],
+    fire: [
+      '이릉의 대화염이 타오른다! 불길에 휩싸인 저 성지를 지금 바로 공격하시오!',
+      '거센 불길이 적진을 집어삼켰소! 화공 성지 공격 +20%의 호기요!',
+    ],
+    lubu_spawn: [
+      '남만왕 맹획의 등갑군이 나타났다! 불에 약한 등갑군에게 이릉의 화공을 선사하라!',
+    ],
+    lubu_defeated: [
+      '등갑군마저 재로 돌아갔다! 오나라 대도독의 이름을 천하에 새겼노라!',
+    ],
+  },
 };
 
 export const AMBUSH_TAUNT_LINES: Record<
@@ -586,6 +804,12 @@ export const AMBUSH_TAUNT_LINES: Record<
       '“전국옥새가 내 손에 있노라! 중나라 황제의 위엄 앞에 어서 무릎을 꿇어라!”',
     againstRival:
       '“천명은 이미 나 원술에게 내렸다! 사방의 군웅들은 모두 신하를 칭하라!”',
+  },
+  menghuo: {
+    againstPlayer:
+      '“크하하하! 남만의 무적 등갑군이 왔다! 창칼 따위론 우리 갑옷에 흠집도 못 낼걸!”',
+    againstRival:
+      '“중원 놈들이 싸우는 틈에 남만왕 맹획이 성을 차지한다! 등갑군 앞으로!”',
   },
 };
 

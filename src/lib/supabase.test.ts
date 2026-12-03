@@ -1,9 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  HALL_OF_FAME_FETCH_ERROR_MESSAGE,
+  HALL_OF_FAME_SAVE_ERROR_MESSAGE,
+  HALL_OF_FAME_SELECT_COLUMNS,
+  buildHallOfFameInsertPayload,
+  fetchHallOfFame,
+  filterHallOfFameEntries,
   formatHallOfFameDateTime,
   normalizeHallOfFameRow,
   normalizeSupabaseUrl,
+  submitHallOfFameEntry,
+  type HallOfFameEntry,
 } from './supabase';
 
 test('normalizeSupabaseUrl handles valid URLs and safely returns empty string for malformed inputs', () => {
@@ -43,6 +52,7 @@ test('normalizeHallOfFameRow maps SS~E rank_grade, rank, and grade columns clean
   assert.equal(fromRankGrade.nickname, '제갈공명');
   assert.equal(fromRankGrade.lubu_defeated, true);
   assert.equal(fromRankGrade.created_at, '2026-01-01T00:00:00Z');
+  assert.equal(fromRankGrade.scenario_id, 'three_kingdoms');
 
   const fromLegacyRank = normalizeHallOfFameRow({
     id: '2',
@@ -52,11 +62,13 @@ test('normalizeHallOfFameRow maps SS~E rank_grade, rank, and grade columns clean
     turns: 45,
     lubu_defeated: false,
     score: 3800,
+    scenario_id: null,
   });
   assert.equal(fromLegacyRank.rank, 'E');
   assert.equal(fromLegacyRank.created_at, null);
+  assert.equal(fromLegacyRank.scenario_id, 'three_kingdoms');
 
-  const fromInvalidRank = normalizeHallOfFameRow({
+  const fromEmptyScenario = normalizeHallOfFameRow({
     id: '3',
     nickname: '손중모',
     faction: 'wu',
@@ -64,11 +76,12 @@ test('normalizeHallOfFameRow maps SS~E rank_grade, rank, and grade columns clean
     turns: 33,
     lubu_defeated: false,
     score: 5200,
+    scenario_id: '   ',
   });
-  assert.equal(fromInvalidRank.rank, 'C');
-  assert.equal(fromInvalidRank.scenario_id, 'three_kingdoms');
+  assert.equal(fromEmptyScenario.rank, 'C');
+  assert.equal(fromEmptyScenario.scenario_id, 'three_kingdoms');
 
-  const fromScenarioRow = normalizeHallOfFameRow({
+  const fromAntiDongzhuo = normalizeHallOfFameRow({
     id: '4',
     scenario_id: 'anti_dongzhuo',
     nickname: '서량패왕',
@@ -79,9 +92,445 @@ test('normalizeHallOfFameRow maps SS~E rank_grade, rank, and grade columns clean
     score: 9800,
     created_at: '2026-12-01T00:00:00Z',
   });
-  assert.equal(fromScenarioRow.scenario_id, 'anti_dongzhuo');
-  assert.equal(fromScenarioRow.faction, 'dongzhuo');
-  assert.equal(fromScenarioRow.rank, 'S');
+  assert.equal(fromAntiDongzhuo.scenario_id, 'anti_dongzhuo');
+  assert.equal(fromAntiDongzhuo.faction, 'dongzhuo');
+  assert.equal(fromAntiDongzhuo.rank, 'S');
+
+  const fromWarlords195 = normalizeHallOfFameRow({
+    id: '5',
+    scenario_id: 'warlords_195',
+    nickname: '강동소패왕',
+    faction: 'sunce',
+    rank_grade: 'SS',
+    turns: 15,
+    lubu_defeated: true,
+    score: 11200,
+    created_at: '2026-12-02T00:00:00Z',
+  });
+  assert.equal(fromWarlords195.scenario_id, 'warlords_195');
+  assert.equal(fromWarlords195.faction, 'sunce');
+  assert.equal(fromWarlords195.rank, 'SS');
+});
+
+test('buildHallOfFameInsertPayload builds exact DB columns with explicit scenario_id for 190 and 195 scenarios', () => {
+  const antiDongzhuoCases = [
+    { faction: 'dongzhuo' as const, nickname: '  동탁군주 ', rank: 'SS' as const, turns: 14, score: 11400 },
+    { faction: 'yuanshao' as const, nickname: '하북명문', rank: 'S' as const, turns: 19, score: 9900 },
+    { faction: 'sunjian' as const, nickname: '강동맹호', rank: 'A' as const, turns: 22, score: 9100 },
+  ];
+
+  for (const c of antiDongzhuoCases) {
+    const payload = buildHallOfFameInsertPayload({
+      scenario_id: 'anti_dongzhuo',
+      nickname: c.nickname,
+      faction: c.faction,
+      rank: c.rank,
+      turns: c.turns,
+      lubu_defeated: true,
+      score: c.score,
+    });
+    assert.deepEqual(payload, {
+      nickname: c.nickname.trim(),
+      faction: c.faction,
+      turns: c.turns,
+      rank_grade: c.rank,
+      score: c.score,
+      lubu_defeated: true,
+      scenario_id: 'anti_dongzhuo',
+    });
+  }
+
+  const warlords195Cases = [
+    { faction: 'yuanshao' as const, nickname: '원본초', rank: 'S' as const, turns: 17, score: 10300 },
+    { faction: 'wei' as const, nickname: '조승상', rank: 'SS' as const, turns: 13, score: 11800 },
+    { faction: 'sunce' as const, nickname: '소패왕손책', rank: 'A' as const, turns: 23, score: 8950 },
+  ];
+
+  for (const c of warlords195Cases) {
+    const payload = buildHallOfFameInsertPayload({
+      scenario_id: 'warlords_195',
+      nickname: c.nickname,
+      faction: c.faction,
+      rank: c.rank,
+      turns: c.turns,
+      lubu_defeated: false,
+      score: c.score,
+    });
+    assert.deepEqual(payload, {
+      nickname: c.nickname,
+      faction: c.faction,
+      turns: c.turns,
+      rank_grade: c.rank,
+      score: c.score,
+      lubu_defeated: false,
+      scenario_id: 'warlords_195',
+    });
+  }
+
+  const late3kCases = [
+    { faction: 'zhugeliang' as const, nickname: '와룡선생', rank: 'SS' as const, turns: 14, score: 11600 },
+    { faction: 'simayi' as const, nickname: '총총대도독', rank: 'S' as const, turns: 18, score: 10200 },
+    { faction: 'luxun' as const, nickname: '이릉화신', rank: 'A' as const, turns: 22, score: 9250 },
+  ];
+
+  for (const c of late3kCases) {
+    const payload = buildHallOfFameInsertPayload({
+      scenario_id: 'late_three_kingdoms',
+      nickname: c.nickname,
+      faction: c.faction,
+      rank: c.rank,
+      turns: c.turns,
+      lubu_defeated: true,
+      score: c.score,
+    });
+    assert.deepEqual(payload, {
+      nickname: c.nickname,
+      faction: c.faction,
+      turns: c.turns,
+      rank_grade: c.rank,
+      score: c.score,
+      lubu_defeated: true,
+      scenario_id: 'late_three_kingdoms',
+    });
+  }
+
+  assert.throws(
+    () =>
+      buildHallOfFameInsertPayload({
+        scenario_id: 'anti_dongzhuo',
+        nickname: '   ',
+        faction: 'dongzhuo',
+        rank: 'S',
+        turns: 18,
+        lubu_defeated: false,
+        score: 9000,
+      }),
+    /닉네임은 1자 이상 12자 이하/
+  );
+});
+
+test('filterHallOfFameEntries cleanly filters by scenario and faction tabs across all 3 eras', () => {
+  const rows: HallOfFameEntry[] = [
+    {
+      id: 'r1',
+      scenario_id: 'three_kingdoms',
+      nickname: '유현덕',
+      faction: 'shu',
+      rank: 'S',
+      turns: 18,
+      lubu_defeated: true,
+      score: 10100,
+      created_at: '2026-12-01T01:00:00Z',
+    },
+    {
+      id: 'r2',
+      scenario_id: 'anti_dongzhuo',
+      nickname: '동중영',
+      faction: 'dongzhuo',
+      rank: 'SS',
+      turns: 14,
+      lubu_defeated: true,
+      score: 11500,
+      created_at: '2026-12-01T02:00:00Z',
+    },
+    {
+      id: 'r3',
+      scenario_id: 'anti_dongzhuo',
+      nickname: '손문대',
+      faction: 'sunjian',
+      rank: 'A',
+      turns: 22,
+      lubu_defeated: false,
+      score: 8800,
+      created_at: '2026-12-01T03:00:00Z',
+    },
+    {
+      id: 'r4',
+      scenario_id: 'warlords_195',
+      nickname: '손백부',
+      faction: 'sunce',
+      rank: 'S',
+      turns: 16,
+      lubu_defeated: true,
+      score: 10900,
+      created_at: '2026-12-01T04:00:00Z',
+    },
+    {
+      id: 'r5',
+      scenario_id: 'warlords_195',
+      nickname: '원본초',
+      faction: 'yuanshao',
+      rank: 'B',
+      turns: 27,
+      lubu_defeated: false,
+      score: 7900,
+      created_at: '2026-12-01T05:00:00Z',
+    },
+  ];
+
+  assert.deepEqual(
+    filterHallOfFameEntries(rows, 'all', 'all').map((r) => r.id),
+    ['r2', 'r4', 'r1', 'r3', 'r5']
+  );
+  assert.deepEqual(
+    filterHallOfFameEntries(rows, 'all', 'anti_dongzhuo').map((r) => r.id),
+    ['r2', 'r3']
+  );
+  assert.deepEqual(
+    filterHallOfFameEntries(rows, 'dongzhuo', 'anti_dongzhuo').map((r) => r.id),
+    ['r2']
+  );
+  assert.deepEqual(
+    filterHallOfFameEntries(rows, 'all', 'warlords_195').map((r) => r.id),
+    ['r4', 'r5']
+  );
+  assert.deepEqual(
+    filterHallOfFameEntries(rows, 'sunce', 'warlords_195').map((r) => r.id),
+    ['r4']
+  );
+  assert.deepEqual(
+    filterHallOfFameEntries(rows, 'all', 'three_kingdoms').map((r) => r.id),
+    ['r1']
+  );
+});
+
+test('submitHallOfFameEntry sends exact insert payload with scenario_id and returns DB row on success', async () => {
+  let capturedTable = '';
+  let capturedInsert: unknown = null;
+  let capturedSelect = '';
+
+  const mockClient = {
+    from(table: string) {
+      capturedTable = table;
+      return {
+        insert(rows: unknown) {
+          capturedInsert = rows;
+          return {
+            select(columns: string) {
+              capturedSelect = columns;
+              return {
+                async single() {
+                  return {
+                    data: {
+                      id: 'db-uuid-190',
+                      nickname: '반동탁영웅',
+                      faction: 'sunjian',
+                      turns: 15,
+                      rank_grade: 'SS',
+                      score: 11350,
+                      lubu_defeated: true,
+                      scenario_id: 'anti_dongzhuo',
+                      created_at: '2026-12-03T04:00:00Z',
+                    },
+                    error: null,
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  } as unknown as SupabaseClient;
+
+  const result = await submitHallOfFameEntry(
+    {
+      scenario_id: 'anti_dongzhuo',
+      nickname: ' 반동탁영웅 ',
+      faction: 'sunjian',
+      rank: 'SS',
+      turns: 15,
+      lubu_defeated: true,
+      score: 11350,
+    },
+    mockClient
+  );
+
+  assert.equal(capturedTable, 'hall_of_fame');
+  assert.equal(capturedSelect, HALL_OF_FAME_SELECT_COLUMNS);
+  assert.deepEqual(capturedInsert, [
+    {
+      nickname: '반동탁영웅',
+      faction: 'sunjian',
+      turns: 15,
+      rank_grade: 'SS',
+      score: 11350,
+      lubu_defeated: true,
+      scenario_id: 'anti_dongzhuo',
+    },
+  ]);
+  assert.equal(result.source, 'supabase');
+  assert.equal(result.entry.id, 'db-uuid-190');
+  assert.equal(result.entry.scenario_id, 'anti_dongzhuo');
+  assert.equal(result.entry.faction, 'sunjian');
+});
+
+test('submitHallOfFameEntry never fakes local success when Supabase insert returns an error', async () => {
+  const loggedErrors: unknown[][] = [];
+  const originalConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    loggedErrors.push(args);
+  };
+
+  const failingClient = {
+    from() {
+      return {
+        insert() {
+          return {
+            select() {
+              return {
+                async single() {
+                  return {
+                    data: null,
+                    error: {
+                      code: '23514',
+                      message: 'new row for relation "hall_of_fame" violates check constraint',
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  } as unknown as SupabaseClient;
+
+  try {
+    await assert.rejects(
+      () =>
+        submitHallOfFameEntry(
+          {
+            scenario_id: 'warlords_195',
+            nickname: '소패왕',
+            faction: 'sunce',
+            rank: 'S',
+            turns: 18,
+            lubu_defeated: true,
+            score: 10200,
+          },
+          failingClient
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.equal(err.message, HALL_OF_FAME_SAVE_ERROR_MESSAGE);
+        return true;
+      }
+    );
+    assert.equal(loggedErrors.length, 1);
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
+test('fetchHallOfFame includes scenario_id in select and applies server-side scenario and faction filters', async () => {
+  const calls: Array<{ method: string; args: unknown[] }> = [];
+
+  const createMockQueryClient = (rows: Record<string, unknown>[], error: unknown = null) =>
+    ({
+      from(table: string) {
+        calls.push({ method: 'from', args: [table] });
+        const builder = {
+          select(columns: string) {
+            calls.push({ method: 'select', args: [columns] });
+            return builder;
+          },
+          order(col: string, opts: unknown) {
+            calls.push({ method: 'order', args: [col, opts] });
+            return builder;
+          },
+          limit(n: number) {
+            calls.push({ method: 'limit', args: [n] });
+            return builder;
+          },
+          eq(col: string, val: unknown) {
+            calls.push({ method: 'eq', args: [col, val] });
+            return builder;
+          },
+          or(expr: string) {
+            calls.push({ method: 'or', args: [expr] });
+            return builder;
+          },
+          then(
+            resolve: (value: { data: Record<string, unknown>[] | null; error: unknown }) => void
+          ) {
+            resolve({ data: error ? null : rows, error });
+          },
+        };
+        return builder;
+      },
+    }) as unknown as SupabaseClient;
+
+  // 195 warlords + sunce filter
+  const warlordsRes = await fetchHallOfFame(
+    'sunce',
+    'warlords_195',
+    createMockQueryClient([
+      {
+        id: 'w1',
+        nickname: '강동소패왕',
+        faction: 'sunce',
+        turns: 16,
+        rank_grade: 'S',
+        score: 10500,
+        lubu_defeated: true,
+        scenario_id: 'warlords_195',
+        created_at: '2026-12-03T01:00:00Z',
+      },
+    ])
+  );
+  assert.equal(warlordsRes.source, 'supabase');
+  assert.equal(warlordsRes.error, undefined);
+  assert.equal(warlordsRes.entries.length, 1);
+  assert.equal(warlordsRes.entries[0].scenario_id, 'warlords_195');
+  assert.ok(calls.some((c) => c.method === 'select' && c.args[0] === HALL_OF_FAME_SELECT_COLUMNS));
+  assert.ok(calls.some((c) => c.method === 'eq' && c.args[0] === 'scenario_id' && c.args[1] === 'warlords_195'));
+  assert.ok(calls.some((c) => c.method === 'eq' && c.args[0] === 'faction' && c.args[1] === 'sunce'));
+
+  // 208 three_kingdoms filter includes legacy NULL rows
+  calls.length = 0;
+  const legacyRes = await fetchHallOfFame(
+    'all',
+    'three_kingdoms',
+    createMockQueryClient([
+      {
+        id: 't1',
+        nickname: '제갈량',
+        faction: 'shu',
+        turns: 15,
+        rank_grade: 'SS',
+        score: 11100,
+        lubu_defeated: true,
+        scenario_id: null,
+        created_at: '2026-11-20T01:00:00Z',
+      },
+    ])
+  );
+  assert.equal(legacyRes.entries.length, 1);
+  assert.equal(legacyRes.entries[0].scenario_id, 'three_kingdoms');
+  assert.ok(
+    calls.some(
+      (c) =>
+        c.method === 'or' &&
+        c.args[0] === 'scenario_id.eq.three_kingdoms,scenario_id.is.null'
+    )
+  );
+
+  // Error path returns error message without fake local fallback
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    const errRes = await fetchHallOfFame(
+      'all',
+      'anti_dongzhuo',
+      createMockQueryClient([], { message: 'network down' })
+    );
+    assert.equal(errRes.source, 'supabase');
+    assert.deepEqual(errRes.entries, []);
+    assert.equal(errRes.error, HALL_OF_FAME_FETCH_ERROR_MESSAGE);
+  } finally {
+    console.error = originalConsoleError;
+  }
 });
 
 test('formatHallOfFameDateTime converts UTC timestamps to KST (Asia/Seoul) YYYY.MM.DD including midnight & year rollover', () => {
