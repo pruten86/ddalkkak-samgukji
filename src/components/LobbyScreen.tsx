@@ -18,8 +18,6 @@ interface LobbyScreenProps {
   onOpenHallOfFame: () => void;
 }
 
-const LOBBY_BG_SRC = '/src/assets/images/title_hanji_scroll_1795431115531.jpg';
-
 function getDisplayFactionOrder(scenarioId: ScenarioId): PlayableFactionId[] {
   if (scenarioId === 'three_kingdoms') {
     return ['wei', 'shu', 'wu'];
@@ -60,17 +58,7 @@ export function LobbyScreen({
   return (
     <main className="relative min-h-[100dvh] w-full overflow-hidden hanji-surface flex flex-col justify-between">
       {/* Subtle Hanji Ink-Wash Scroll Backdrop */}
-      <div className="pointer-events-none absolute inset-0">
-        <img
-          src={LOBBY_BG_SRC}
-          alt=""
-          aria-hidden="true"
-          referrerPolicy="no-referrer"
-          className="h-full w-full object-cover object-right-bottom opacity-85"
-          onError={(e) => {
-            (e.currentTarget as HTMLImageElement).style.display = 'none';
-          }}
-        />
+      <div className="pointer-events-none absolute inset-0" aria-hidden="true">
         <div className="absolute inset-0 bg-gradient-to-r from-[#f4ebd8]/94 via-[#f4ebd8]/82 to-[#f4ebd8]/40" />
         <div className="absolute inset-0 bg-gradient-to-t from-[#ebe0c8]/88 via-transparent to-[#f4ebd8]/45" />
       </div>

@@ -45,20 +45,20 @@ const EMBER_GRADIENT_BY_TINT: Record<EmberSpec['warmTint'], string> = {
 // Exact natural dimensions & citadel-click anchor coordinates (percent of image bounds)
 const SPLASH_ARTWORK_LAYOUT = {
   pc: {
-    src: '/title-pc.png',
-    aspectRatio: '2752 / 1536',
-    stageWidthExpr: 'min(100vw, calc(100dvh * 2752 / 1536))',
-    citadelLeftPct: 51.2,
-    citadelTopPct: 55.6,
-    rippleWidthPct: 19,
+    src: '/title-pc.jpg',
+    aspectRatio: '1920 / 1072',
+    stageWidthExpr: 'min(100vw, calc(100dvh * 1920 / 1072))',
+    citadelLeftPct: 51.0,
+    citadelTopPct: 55.5,
+    rippleWidthPct: 18,
   },
   mobile: {
-    src: '/title-mobile.png',
-    aspectRatio: '1536 / 2752',
-    stageWidthExpr: 'min(100vw, calc(100dvh * 1536 / 2752))',
-    citadelLeftPct: 52.8,
-    citadelTopPct: 53.0,
-    rippleWidthPct: 34,
+    src: '/title-mobile.jpg',
+    aspectRatio: '1080 / 1935',
+    stageWidthExpr: 'min(100vw, calc(100dvh * 1080 / 1935))',
+    citadelLeftPct: 50.4,
+    citadelTopPct: 61.6,
+    rippleWidthPct: 33,
   },
 } as const;
 
@@ -132,7 +132,7 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
 
   return (
     <main
-      className={`relative h-[100dvh] w-full overflow-hidden bg-[#e8d8b9] transition-opacity duration-200 ${
+      className={`relative h-[100dvh] w-full overflow-hidden bg-[linear-gradient(to_bottom,#ead5a7_0%,#ead5a7_85%,#4a3520_100%)] transition-opacity duration-200 ${
         fading ? 'opacity-0' : 'opacity-100'
       }`}
     >
@@ -141,12 +141,12 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
         onClick={triggerProceed}
         data-testid="splash-start"
         aria-label="딸깍 삼국지 시작하기"
-        className="group relative flex h-full w-full cursor-pointer items-center justify-center overflow-hidden bg-[#e8d8b9] p-0 focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[#231f1a]"
+        className="group relative flex h-full w-full cursor-pointer items-center justify-center overflow-hidden bg-[linear-gradient(to_bottom,#ead5a7_0%,#ead5a7_85%,#4a3520_100%)] p-0 focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[#231f1a]"
       >
-        {/* Aspect-ratio-locked stage matching the rendered illustration bounds 1:1 */}
+        {/* Aspect-ratio-locked stage matching the rendered illustration bounds 1:1 (zero zoom-crop) */}
         <div
           data-testid="splash-artwork-stage"
-          className="relative overflow-hidden transition-transform duration-150 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-active:scale-[0.992]"
+          className="relative transition-transform duration-150 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-active:scale-[0.992]"
           style={{
             aspectRatio: artwork.aspectRatio,
             width: artwork.stageWidthExpr,
@@ -154,121 +154,110 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
             maxHeight: '100%',
           }}
         >
-          {/* Breathing layer: scales artwork + citadel click overlay together so anchors never drift */}
-          <div className="animate-splash-breathe relative h-full w-full">
-            <div
-              className={`relative h-full w-full ${
-                isPc
-                  ? 'origin-[0%_35%] scale-[1.075]'
-                  : 'origin-[0%_55%] scale-[1.12]'
-              }`}
+          <img
+            src={artwork.src}
+            alt="딸깍 삼국지 — 5분만에 천하통일 타이틀 일러스트"
+            referrerPolicy="no-referrer"
+            className="block h-full w-full select-none object-contain object-center"
+            data-testid={isPc ? 'splash-img-pc' : 'splash-img-mobile'}
+          />
+
+          {/* Central Golden Citadel & Hand Cursor "딸깍" Click Ripple + Starlight Sparkles */}
+          <div
+            aria-hidden="true"
+            data-testid="splash-citadel-fx"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+            style={{
+              left: `${artwork.citadelLeftPct}%`,
+              top: `${artwork.citadelTopPct}%`,
+              width: `${artwork.rippleWidthPct}%`,
+              aspectRatio: '1 / 1',
+            }}
+          >
+            <svg
+              viewBox="0 0 200 200"
+              className="h-full w-full overflow-visible"
+              style={{
+                filter: 'drop-shadow(0 0 6px rgba(212, 128, 14, 0.72))',
+              }}
+              aria-hidden="true"
+              focusable="false"
             >
-              <img
-                src={artwork.src}
-                alt="딸깍 삼국지 — 5분만에 천하통일 타이틀 일러스트"
-                referrerPolicy="no-referrer"
-                className="block h-full w-full select-none object-cover"
-                data-testid={isPc ? 'splash-img-pc' : 'splash-img-mobile'}
+              <defs>
+                <radialGradient id="splash-citadel-glow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#fff9dc" stopOpacity="0.95" />
+                  <stop offset="45%" stopColor="#f7be38" stopOpacity="0.52" />
+                  <stop offset="100%" stopColor="#d98212" stopOpacity="0" />
+                </radialGradient>
+              </defs>
+
+              {/* Brief warm click impact flash at the citadel/fingertip focal point */}
+              <circle
+                cx="104"
+                cy="108"
+                r="42"
+                fill="url(#splash-citadel-glow)"
+                className="animate-splash-impact"
               />
 
-            {/* Central Golden Citadel & Hand Cursor "딸깍" Click Ripple + Starlight Sparkles */}
+              {/* Primary golden click ripple ring (2.2s cycle) with crisp amber-gold legibility */}
+              <circle
+                cx="102"
+                cy="104"
+                r="54"
+                fill="none"
+                stroke="#f4b324"
+                strokeWidth="6"
+                className="animate-splash-ripple"
+              />
+              <circle
+                cx="102"
+                cy="104"
+                r="54"
+                fill="none"
+                stroke="#fff5c4"
+                strokeWidth="2.4"
+                className="animate-splash-ripple"
+              />
+
+              {/* Secondary staggered outer golden ripple ring */}
+              <circle
+                cx="102"
+                cy="104"
+                r="54"
+                fill="none"
+                stroke="#e39414"
+                strokeWidth="3.5"
+                className="animate-splash-ripple-delayed"
+              />
+
+              {/* Starlight 4-point sparkles synced around the golden citadel sunburst */}
+              {CITADEL_SPARKLES.map((star, index) => (
+                <path
+                  key={index}
+                  d={buildFourPointStarPath(star.cx, star.cy, star.size)}
+                  fill="#fffbe0"
+                  stroke="#cc7e0e"
+                  strokeWidth="1.6"
+                  className="animate-splash-sparkle"
+                  style={{ animationDelay: star.delay }}
+                />
+              ))}
+            </svg>
+          </div>
+
+          {/* Subtle warm pulse behind mobile artwork's baked-in "터치하여 시작!" banner */}
+          {!isPc && (
             <div
               aria-hidden="true"
-              data-testid="splash-citadel-fx"
-              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+              data-testid="splash-mobile-glow"
+              className="animate-splash-mobile-glow pointer-events-none absolute left-1/2 bottom-[3.4%] h-[7.2%] w-[64%] -translate-x-1/2 rounded-full"
               style={{
-                left: `${artwork.citadelLeftPct}%`,
-                top: `${artwork.citadelTopPct}%`,
-                width: `${artwork.rippleWidthPct}%`,
-                aspectRatio: '1 / 1',
+                background:
+                  'radial-gradient(ellipse at center, rgba(255, 224, 125, 0.52) 0%, rgba(235, 174, 52, 0.14) 58%, rgba(235, 174, 52, 0) 100%)',
               }}
-            >
-              <svg
-                viewBox="0 0 200 200"
-                className="h-full w-full overflow-visible"
-                style={{
-                  filter: 'drop-shadow(0 0 6px rgba(212, 128, 14, 0.72))',
-                }}
-                aria-hidden="true"
-                focusable="false"
-              >
-                <defs>
-                  <radialGradient id="splash-citadel-glow" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stopColor="#fff9dc" stopOpacity="0.95" />
-                    <stop offset="45%" stopColor="#f7be38" stopOpacity="0.52" />
-                    <stop offset="100%" stopColor="#d98212" stopOpacity="0" />
-                  </radialGradient>
-                </defs>
-
-                {/* Brief warm click impact flash at the citadel/fingertip focal point */}
-                <circle
-                  cx="104"
-                  cy="108"
-                  r="42"
-                  fill="url(#splash-citadel-glow)"
-                  className="animate-splash-impact"
-                />
-
-                {/* Primary golden click ripple ring (2.2s cycle) with crisp amber-gold legibility */}
-                <circle
-                  cx="102"
-                  cy="104"
-                  r="54"
-                  fill="none"
-                  stroke="#f4b324"
-                  strokeWidth="6"
-                  className="animate-splash-ripple"
-                />
-                <circle
-                  cx="102"
-                  cy="104"
-                  r="54"
-                  fill="none"
-                  stroke="#fff5c4"
-                  strokeWidth="2.4"
-                  className="animate-splash-ripple"
-                />
-
-                {/* Secondary staggered outer golden ripple ring */}
-                <circle
-                  cx="102"
-                  cy="104"
-                  r="54"
-                  fill="none"
-                  stroke="#e39414"
-                  strokeWidth="3.5"
-                  className="animate-splash-ripple-delayed"
-                />
-
-                {/* Starlight 4-point sparkles synced around the golden citadel sunburst */}
-                {CITADEL_SPARKLES.map((star, index) => (
-                  <path
-                    key={index}
-                    d={buildFourPointStarPath(star.cx, star.cy, star.size)}
-                    fill="#fffbe0"
-                    stroke="#cc7e0e"
-                    strokeWidth="1.6"
-                    className="animate-splash-sparkle"
-                    style={{ animationDelay: star.delay }}
-                  />
-                ))}
-              </svg>
-            </div>
-
-            {/* Subtle warm pulse behind mobile artwork's baked-in "터치하여 시작!" banner */}
-            {!isPc && (
-              <div
-                aria-hidden="true"
-                data-testid="splash-mobile-glow"
-                className="animate-splash-mobile-glow pointer-events-none absolute left-1/2 bottom-[5.0%] h-[7.5%] w-[64%] -translate-x-1/2 rounded-full"
-                style={{
-                  background:
-                    'radial-gradient(ellipse at center, rgba(255, 224, 125, 0.55) 0%, rgba(235, 174, 52, 0.16) 58%, rgba(235, 174, 52, 0) 100%)',
-                }}
-              />
-            )}
-            </div>
-          </div>
+            />
+          )}
         </div>
 
         {/* Full-screen floating golden ember particles (14 motes, pointer-events-none) */}
@@ -306,9 +295,9 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
         {isPc && (
           <div
             data-testid="splash-pc-prompt"
-            className="pointer-events-none absolute inset-x-0 bottom-7 flex justify-center px-4"
+            className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-4"
           >
-            <span className="animate-splash-cta-glow inline-flex items-center justify-center rounded-md border border-[#f5d882]/85 bg-[#231b14]/86 px-7 py-2.5 font-display text-lg font-bold tracking-wide text-[#fdf3dc] whitespace-nowrap transition-transform duration-150 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:scale-[1.045] group-hover:border-[#ffe59c] group-active:scale-[0.94]">
+            <span className="animate-splash-cta-glow inline-flex items-center justify-center rounded-md border border-[#f5d882]/85 bg-[#231b14]/86 px-6 py-2 font-display text-base font-bold tracking-wide text-[#fdf3dc] whitespace-nowrap transition-transform duration-150 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:scale-[1.045] group-hover:border-[#ffe59c] group-active:scale-[0.94] sm:text-lg">
               클릭하여 시작!
             </span>
           </div>
