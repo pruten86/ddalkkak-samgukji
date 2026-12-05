@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { FACTIONS } from '../game/data';
+import { FACTIONS, getScenarioFactionShortLabel } from '../game/data';
 import {
   EMOTION_BADGES,
   EMOTION_LABELS,
@@ -9,12 +9,13 @@ import {
   isSpritePortraitFaction,
   type PortraitEmotion,
 } from '../game/portraits';
-import type { FactionId } from '../game/types';
+import type { FactionId, ScenarioId } from '../game/types';
 
 export type PortraitSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
 interface LordPortraitProps {
   faction: FactionId;
+  scenarioId?: ScenarioId;
   emotion?: PortraitEmotion;
   size?: PortraitSize;
   className?: string;
@@ -57,6 +58,7 @@ const EMOTION_ANIM_CLASS: Record<PortraitEmotion, string> = {
 
 export function LordPortrait({
   faction,
+  scenarioId,
   emotion = 'idle',
   size = 'md',
   className = '',
@@ -110,9 +112,13 @@ export function LordPortrait({
       }
     : undefined;
 
+  const shortLabel = getScenarioFactionShortLabel(faction, scenarioId);
+  const portraitSubject =
+    shortLabel === factionInfo.ruler || (scenarioId === 'warlords_195' && faction === 'wei')
+      ? shortLabel
+      : `${shortLabel} ${factionInfo.ruler}`;
   const accessibleLabel =
-    ariaLabel ??
-    `${factionInfo.shortName} ${factionInfo.ruler} 초상화 (${EMOTION_LABELS[emotion]})`;
+    ariaLabel ?? `${portraitSubject} 초상화 (${EMOTION_LABELS[emotion]})`;
 
   return (
     <div

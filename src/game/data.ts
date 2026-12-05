@@ -5,6 +5,7 @@ import type {
   FactionConfig,
   FactionId,
   PlayableFactionId,
+  ScenarioId,
   VictoryRank,
 } from './types';
 
@@ -131,7 +132,7 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     darkColor: '#8b301d',
     softBg: '#fbe8e3',
     traitName: '맹호',
-    traitSummary: '공격 +15% · 최소 잔류 1명',
+    traitSummary: '공격 +15% (중립 성지 +25%) · 최소 잔류 1명',
     attackMult: 1.15,
     defenseMult: 1.0,
     recruitMult: 1.0,
@@ -146,9 +147,9 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     darkColor: '#942d15',
     softBg: '#fde8e2',
     traitName: '강습',
-    traitSummary: '공격 +25% · 방어 -15%',
+    traitSummary: '공격 +25% · 방어 -10%',
     attackMult: 1.25,
-    defenseMult: 0.85,
+    defenseMult: 0.9,
     recruitMult: 1.0,
     startSummary: '건업(70) · 회계(55)',
   },
@@ -160,7 +161,7 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     color: '#1e7a53',
     darkColor: '#135237',
     softBg: '#e2f3eb',
-    traitName: '목우',
+    traitName: '북벌',
     traitSummary: '턴당 첫 수송 0 AP · 공격 +10%',
     attackMult: 1.1,
     defenseMult: 1.0,
@@ -190,7 +191,7 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     color: '#c03221',
     darkColor: '#821f13',
     softBg: '#fae6e3',
-    traitName: '이릉',
+    traitName: '화계',
     traitSummary: '화공 강화(-35/-50%) · 화공 성지 공격 +20%',
     attackMult: 1.0,
     defenseMult: 1.0,
@@ -221,7 +222,7 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     softBg: '#efe3f0',
     traitName: '무쌍',
     traitSummary: '공격 +35% · 방어 +10% · 징병 +15%',
-    attackMult: 1.35,
+    attackMult: 1.2,
     defenseMult: 1.1,
     recruitMult: 1.15,
   },
@@ -248,9 +249,9 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     darkColor: '#52133e',
     softBg: '#f6e4f0',
     traitName: '옥새',
-    traitSummary: '방어 +20% · 매 턴 본진 +20',
+    traitSummary: '방어 +10% · 매 턴 본진 +12 (처치 시 계승)',
     attackMult: 1.0,
-    defenseMult: 1.2,
+    defenseMult: 1.0,
     recruitMult: 1.0,
   },
   menghuo: {
@@ -429,7 +430,26 @@ export const LUOYANG_DEFENSE_BONUS = 0.1;
 export const DONGZHUO_PLUNDER_TROOPS = 15;
 export const YUANSHAO_TURN_CITY_BONUS = 6;
 export const SUNJIAN_MIN_GARRISON_TROOPS = 1;
-export const YUANSHU_TURN_CAPITAL_BONUS = 20;
+export const SUNJIAN_NEUTRAL_ATTACK_BONUS = 0.1;
+export const IMPERIAL_SEAL_DEFENSE_BONUS = 0.1;
+export const IMPERIAL_SEAL_TURN_MAIN_CITY_BONUS = 12;
+export const RED_HARE_HALBERD_ATTACK_BONUS = 0.15;
+export const YUANSHU_TURN_CAPITAL_BONUS = IMPERIAL_SEAL_TURN_MAIN_CITY_BONUS;
+export const YUANSHU_NEUTRAL_SPAWN_TROOPS = 85;
+export const YUANSHU_AI_RECRUIT_TROOP_CAP = 85;
+export const YUANSHU_PRIORITY_CITIES: readonly CityId[] = [
+  'chaisang',
+  'xiangyang',
+  'changsha',
+  'jiangling',
+  'hanzhong',
+  'chengdu',
+  'luoyang',
+  'changan',
+];
+export const NEUTRAL_PIONEER_BONUS = 10;
+export const WARLORDS_195_PIONEER_BONUS = NEUTRAL_PIONEER_BONUS;
+export const YELLOW_TURBAN_SURRENDER_TROOP_BONUS = 20;
 export const SIMAYI_WIN_LOSS_REDUCTION = 0.3;
 export const LUXUN_FIRE_NORMAL_LOSS_RATE = 0.35;
 export const LUXUN_FIRE_GREAT_LOSS_RATE = 0.5;
@@ -470,6 +490,116 @@ export function getStartingCityForFaction(faction: PlayableFactionId): CityId {
     case 'sunjian':
       return 'changsha';
   }
+}
+
+const VALID_SCENARIO_IDS = new Set<ScenarioId>([
+  'three_kingdoms',
+  'anti_dongzhuo',
+  'warlords_195',
+  'late_three_kingdoms',
+]);
+
+function resolveScenarioIdOrDefault(scenarioId?: string | null): ScenarioId {
+  const trimmed = typeof scenarioId === 'string' ? scenarioId.trim() : '';
+  return VALID_SCENARIO_IDS.has(trimmed as ScenarioId)
+    ? (trimmed as ScenarioId)
+    : 'three_kingdoms';
+}
+
+const HALL_OF_FAME_SCENARIO_FACTION_LABELS: Record<ScenarioId, Record<string, string>> = {
+  three_kingdoms: {
+    wei: '위(조조)',
+    shu: '촉(유비)',
+    wu: '오(손권)',
+  },
+  late_three_kingdoms: {
+    simayi: '위(사마의)',
+    zhugeliang: '촉(제갈량)',
+    luxun: '오(육손)',
+  },
+  warlords_195: {
+    wei: '조조군',
+    yuanshao: '원소군',
+    sunce: '손책군',
+  },
+  anti_dongzhuo: {
+    dongzhuo: '동탁군',
+    yuanshao: '원소군',
+    sunjian: '손견군',
+  },
+};
+
+const HALL_OF_FAME_FALLBACK_FACTION_LABELS: Record<string, string> = {
+  wei: '위(조조)',
+  shu: '촉(유비)',
+  wu: '오(손권)',
+  simayi: '위(사마의)',
+  zhugeliang: '촉(제갈량)',
+  luxun: '오(육손)',
+  dongzhuo: '동탁군',
+  yuanshao: '원소군',
+  sunjian: '손견군',
+  sunce: '손책군',
+};
+
+/**
+ * Returns the display label for a faction in the Hall of Fame.
+ * State prefixes (위·촉·오) are shown only for `three_kingdoms` (including legacy empty scenarioId)
+ * and `late_three_kingdoms`; pre-Three-Kingdoms eras (`anti_dongzhuo`, `warlords_195`) use warlord army names.
+ */
+export function getHallOfFameFactionLabel(
+  factionId: string,
+  scenarioId?: string | null
+): string {
+  const cleanFaction = typeof factionId === 'string' ? factionId.trim() : '';
+  const resolvedScenario = resolveScenarioIdOrDefault(scenarioId);
+
+  const scenarioLabel = HALL_OF_FAME_SCENARIO_FACTION_LABELS[resolvedScenario]?.[cleanFaction];
+  if (scenarioLabel) return scenarioLabel;
+
+  const fallbackLabel = HALL_OF_FAME_FALLBACK_FACTION_LABELS[cleanFaction];
+  if (fallbackLabel) return fallbackLabel;
+
+  const factionConfig = FACTIONS[cleanFaction as FactionId];
+  return factionConfig?.shortName ?? cleanFaction;
+}
+
+/**
+ * Returns the full scenario-aware faction display name for lobby, HUD, logs, modals, and certificates.
+ * In `warlords_195`, Cao Cao (`wei`) is always displayed as `조조군` (never `위` or `위 (조조)`).
+ */
+export function getScenarioFactionLabel(
+  factionId: string,
+  scenarioId: ScenarioId = 'three_kingdoms'
+): string {
+  const cleanFaction = typeof factionId === 'string' ? factionId.trim() : '';
+  const resolvedScenario = resolveScenarioIdOrDefault(scenarioId);
+
+  if (resolvedScenario === 'warlords_195' && cleanFaction === 'wei') {
+    return '조조군';
+  }
+
+  const factionConfig = FACTIONS[cleanFaction as FactionId];
+  return factionConfig?.name ?? cleanFaction;
+}
+
+/**
+ * Returns the compact scenario-aware faction label for legend bars, map badges, HUD counters, and logs.
+ * In `warlords_195`, Cao Cao (`wei`) is always displayed as `조조군` (never `위`).
+ */
+export function getScenarioFactionShortLabel(
+  factionId: string,
+  scenarioId: ScenarioId = 'three_kingdoms'
+): string {
+  const cleanFaction = typeof factionId === 'string' ? factionId.trim() : '';
+  const resolvedScenario = resolveScenarioIdOrDefault(scenarioId);
+
+  if (resolvedScenario === 'warlords_195' && cleanFaction === 'wei') {
+    return '조조군';
+  }
+
+  const factionConfig = FACTIONS[cleanFaction as FactionId];
+  return factionConfig?.shortName ?? cleanFaction;
 }
 
 export const VICTORY_RANKS: readonly VictoryRank[] = ['SS', 'S', 'A', 'B', 'C', 'D', 'E'] as const;

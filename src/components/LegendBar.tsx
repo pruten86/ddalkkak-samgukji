@@ -1,4 +1,4 @@
-import { FACTIONS } from '../game/data';
+import { FACTIONS, getScenarioFactionShortLabel } from '../game/data';
 import { getScenarioConfig } from '../game/scenarios';
 import type { CityState, FactionId, PlayableFactionId, ScenarioId } from '../game/types';
 
@@ -8,6 +8,9 @@ interface LegendBarProps {
   luoyang: CityState;
   lubuSpawned: boolean;
   playerFaction: PlayableFactionId;
+  imperialSealHolder?: FactionId | null;
+  redHareHalberdHolder?: FactionId | null;
+  guaranteedGreatFireFaction?: FactionId | null;
 }
 
 export function LegendBar({
@@ -16,6 +19,9 @@ export function LegendBar({
   luoyang,
   lubuSpawned,
   playerFaction,
+  imperialSealHolder = null,
+  redHareHalberdHolder = null,
+  guaranteedGreatFireFaction = null,
 }: LegendBarProps) {
   const scenario = getScenarioConfig(scenarioId);
   const majorOrder: FactionId[] =
@@ -25,7 +31,7 @@ export function LegendBar({
     ? [...majorOrder, 'neutral', scenario.ambushFaction]
     : [...majorOrder, 'neutral'];
 
-  const luoyangOwnerName = FACTIONS[luoyang.owner].shortName;
+  const luoyangOwnerName = getScenarioFactionShortLabel(luoyang.owner, scenarioId);
   const isMultiCapital = scenario.capitalCityIds.length > 1;
   const capitalDefensePct = Math.round(scenario.capitalDefenseBonus * 100);
 
@@ -41,6 +47,9 @@ export function LegendBar({
             const f = FACTIONS[fid];
             const isPlayer = fid === playerFaction;
             const isAmbush = fid === scenario.ambushFaction;
+            const hasSeal = imperialSealHolder === fid;
+            const hasRedHare = redHareHalberdHolder === fid;
+            const hasGreatFire = guaranteedGreatFireFaction === fid;
             return (
               <div
                 key={fid}
@@ -66,12 +75,39 @@ export function LegendBar({
                           : '#231f1a',
                   }}
                 >
-                  {f.shortName}
+                  {getScenarioFactionShortLabel(fid, scenarioId)}
                   {isPlayer ? '(나)' : ''}
                 </span>
                 <span className="tabular-nums font-bold text-[#4a3f32]">
                   {counts[fid]}
                 </span>
+                {hasSeal && (
+                  <span
+                    data-testid={`legend-seal-${fid}`}
+                    title="전국옥쇄 보유: 방어 +10% · 매 턴 본진 +12"
+                    className="inline-flex items-center gap-0.5 rounded border border-[#c5941d] bg-[#fbf0cc] px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-[#755004] whitespace-nowrap"
+                  >
+                    👑 [옥새]
+                  </span>
+                )}
+                {hasRedHare && (
+                  <span
+                    data-testid={`legend-halberd-${fid}`}
+                    title="적토마·방천화극 보유: 공격 +15%"
+                    className="inline-flex items-center gap-0.5 rounded border border-[#b8291d] bg-gradient-to-r from-[#fae2dc] to-[#fbf0cc] px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-[#7d1810] whitespace-nowrap"
+                  >
+                    🐎 [적토·화극]
+                  </span>
+                )}
+                {hasGreatFire && (
+                  <span
+                    data-testid={`legend-greatfire-${fid}`}
+                    title="화공 극의 보유: 화공 100% 대화재"
+                    className="inline-flex items-center gap-0.5 rounded border border-[#d9480f] bg-gradient-to-r from-[#fde8d8] to-[#fef3c7] px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-[#9a230b] whitespace-nowrap"
+                  >
+                    🔥 [대화계]
+                  </span>
+                )}
               </div>
             );
           })}

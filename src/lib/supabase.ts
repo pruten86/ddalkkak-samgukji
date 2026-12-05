@@ -1,7 +1,9 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { ALL_PLAYABLE_FACTIONS } from '../game/data';
+import { ALL_PLAYABLE_FACTIONS, getHallOfFameFactionLabel } from '../game/data';
 import { DEFAULT_SCENARIO_ID, normalizeScenarioId } from '../game/scenarios';
 import type { PlayableFactionId, ScenarioId, VictoryRank } from '../game/types';
+
+export { getHallOfFameFactionLabel };
 
 export interface HallOfFameEntry {
   id: string;

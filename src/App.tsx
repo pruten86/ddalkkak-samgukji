@@ -19,6 +19,10 @@ import {
   BASE_MAX_FIRE_USES,
   FACTIONS,
   MAX_AP,
+  SOUTHEAST_WIND_FIRE_BONUS,
+  SOUTHEAST_WIND_MAX_FIRE_USES,
+  getScenarioFactionLabel,
+  getScenarioFactionShortLabel,
 } from './game/data';
 import {
   applyEndOfRoundGrowth,
@@ -27,11 +31,17 @@ import {
   checkOutcome,
   countTerritories,
   countTotalTroops,
+  createGreatFireMasteryModal,
+  createImperialSealModal,
   createInitialGameState,
+  createRedHareHalberdModal,
   executeFireAttack,
   executeMarchOrTransport,
   executeRecruit,
   formatEliminationRewardMessage,
+  formatGreatFireMasteryAiLog,
+  formatRedHareHalberdAiLog,
+  formatYellowTurbanDefeatSurrenderLog,
   getFireApCost,
   getFireDamageRange,
   getOwnedCities,
@@ -40,7 +50,11 @@ import {
   isMajorEliminationReward,
   planAiAction,
   reserveVictoryBonusAp,
+  resolveImperialSealInheritance,
+  resolveMengHuoDefeatMastery,
   resolveNextPlayerTurnAp,
+  resolveRedHareHalberdInheritance,
+  resolveYellowTurbanDefeat,
   triggerThreeTurnEvent,
 } from './game/engine';
 import {
@@ -90,7 +104,7 @@ function createBootGameState(): GameState {
       ambush === 'yellow_turban'
         ? ['xuchang', 'xiangyang']
         : ambush === 'yuanshu'
-          ? ['hefei']
+          ? ['chaisang']
           : ambush === 'menghuo'
             ? ['changsha']
             : ['ye'];
@@ -99,14 +113,67 @@ function createBootGameState(): GameState {
       cities[cid] = {
         ...cities[cid],
         owner: ambush,
-        troops: ambush === 'yellow_turban' ? 85 : 95,
+        troops: ambush === 'yellow_turban' ? 85 : ambush === 'yuanshu' ? 85 : 95,
       };
     }
     return {
       ...baseState,
       cities,
       lubuSpawned: true,
-      lubuTargetFaction: faction,
+      lubuTargetFaction: ambush === 'yuanshu' ? null : faction,
+      imperialSealHolder: ambush === 'yuanshu' ? 'yuanshu' : null,
+      redHareHalberdHolder: ambush === 'lubu' ? 'lubu' : null,
+    };
+  }
+
+  if (phase === 'playing' && params.get('seal') === 'player') {
+    return {
+      ...baseState,
+      imperialSealHolder: faction,
+    };
+  }
+
+  if (phase === 'playing' && params.get('halberd') === 'player') {
+    return {
+      ...baseState,
+      lubuSpawned: true,
+      lubuDefeated: true,
+      redHareHalberdHolder: faction,
+    };
+  }
+
+  if (phase === 'playing' && params.get('greatfire') === 'player') {
+    const withWind = params.get('wind') === '1';
+    return {
+      ...baseState,
+      lubuSpawned: true,
+      lubuDefeated: true,
+      guaranteedGreatFireFaction: faction,
+      maxFireUsesThisTurn: withWind ? SOUTHEAST_WIND_MAX_FIRE_USES : BASE_MAX_FIRE_USES,
+      fireBonusRateThisTurn: withWind ? SOUTHEAST_WIND_FIRE_BONUS : 0,
+    };
+  }
+
+  if (phase === 'playing' && params.get('event') === 'yt_surrender' && scenarioId === 'anti_dongzhuo') {
+    const previewEv = triggerThreeTurnEvent(
+      baseState.cities,
+      faction,
+      () => 0,
+      'anti_dongzhuo',
+      {
+        pendingYellowTurbanSurrender: true,
+        yellowTurbanDefeatedBy: faction,
+      }
+    );
+    return {
+      ...baseState,
+      turn: 6,
+      lubuSpawned: true,
+      lubuDefeated: true,
+      yellowTurbanDefeatedBy: faction,
+      pendingYellowTurbanSurrender: false,
+      cities: previewEv.cities,
+      pendingEvent: previewEv.eventModal,
     };
   }
 
@@ -469,6 +536,8 @@ export default function App() {
             playerFaction: cur.playerFaction,
             firedCitiesThisTurn: cur.firedCitiesThisTurn,
             scenarioId: cur.scenarioId,
+            imperialSealHolder: cur.imperialSealHolder,
+            redHareHalberdHolder: cur.redHareHalberdHolder,
           }
         );
         if (!res) return;
@@ -483,14 +552,14 @@ export default function App() {
             `+${res.sentTroops}`,
             FACTIONS[cur.playerFaction].color,
             1100,
-            usedFreeTransport ? { subLabel: '목우 0 AP' } : undefined
+            usedFreeTransport ? { subLabel: '북벌 0 AP' } : undefined
           );
 
           const logEntry: ChronicleEntry = {
             id: uid('log'),
             turn: cur.turn,
             text: `${selected.name} → ${target.name} 병력 ${res.sentTroops}명 수송${
-              usedFreeTransport ? ' (목우 0 AP)' : ''
+              usedFreeTransport ? ' (북벌 0 AP)' : ''
             }`,
             faction: cur.playerFaction,
           };
@@ -509,20 +578,24 @@ export default function App() {
 
         // Battle!
         const battle = res.battle!;
-        const finalCapturedTroops = battle.remainingTroops + (battle.plunderBonus ?? 0);
+        const finalCapturedTroops =
+          battle.remainingTroops + (battle.plunderBonus ?? 0) + (battle.pioneerBonus ?? 0);
         const battleBonusTags: string[] = [];
+        if (battle.pioneerBonus) battleBonusTags.push(`개척 보급 +${battle.pioneerBonus}`);
         if (battle.plunderBonus) battleBonusTags.push(`폭정 약탈 +${battle.plunderBonus}`);
         if (battle.lossSaved) battleBonusTags.push(`낭고 손실 경감 +${battle.lossSaved}`);
-        if (battle.fireBonusApplied) battleBonusTags.push('이릉 화공 +20%');
+        if (battle.fireBonusApplied) battleBonusTags.push('화계 +20%');
 
         const burstSubLabel = battle.attackerWon
-          ? battle.plunderBonus
-            ? `약탈 +${battle.plunderBonus}`
-            : battle.lossSaved
-              ? `낭고 +${battle.lossSaved}`
-              : battle.fireBonusApplied
-                ? '이릉 +20%'
-                : undefined
+          ? battle.pioneerBonus
+            ? `개척 +${battle.pioneerBonus}`
+            : battle.plunderBonus
+              ? `약탈 +${battle.plunderBonus}`
+              : battle.lossSaved
+                ? `낭고 +${battle.lossSaved}`
+                : battle.fireBonusApplied
+                  ? '화계 +20%'
+                  : undefined
           : undefined;
 
         sound.playClash();
@@ -550,8 +623,76 @@ export default function App() {
             res.cities
           );
         const eliminationRewardText = eliminatedMajorFaction
-          ? formatEliminationRewardMessage(battle.defenderFaction)
+          ? formatEliminationRewardMessage(battle.defenderFaction, cur.scenarioId)
           : null;
+        const sealUpdate = battle.attackerWon
+          ? resolveImperialSealInheritance(
+              cur.imperialSealHolder,
+              cur.playerFaction,
+              battle.defenderFaction,
+              res.cities
+            )
+          : {
+              nextSealHolder: cur.imperialSealHolder,
+              transferred: false,
+              previousHolder: null,
+            };
+        const redHareUpdate = battle.attackerWon
+          ? resolveRedHareHalberdInheritance(
+              cur.redHareHalberdHolder,
+              cur.playerFaction,
+              battle.defenderFaction,
+              res.cities
+            )
+          : {
+              nextHolder: cur.redHareHalberdHolder,
+              transferred: false,
+              previousHolder: null,
+            };
+        const greatFireUpdate = battle.attackerWon
+          ? resolveMengHuoDefeatMastery(
+              cur.scenarioId,
+              cur.playerFaction,
+              battle.defenderFaction,
+              res.cities,
+              cur.guaranteedGreatFireFaction
+            )
+          : {
+              acquiredNow: false,
+              nextMasteryFaction: cur.guaranteedGreatFireFaction,
+            };
+        const ytDefeatUpdate = battle.attackerWon
+          ? resolveYellowTurbanDefeat(
+              cur.scenarioId,
+              cur.playerFaction,
+              battle.defenderFaction,
+              res.cities,
+              cur.yellowTurbanDefeatedBy
+            )
+          : {
+              defeatedNow: false,
+              yellowTurbanDefeatedBy: cur.yellowTurbanDefeatedBy,
+              pendingYellowTurbanSurrender: false,
+            };
+        const ytSurrenderNotice = ytDefeatUpdate.defeatedNow
+          ? formatYellowTurbanDefeatSurrenderLog(cur.playerFaction, cur.playerFaction)
+          : null;
+        const sealModal =
+          sealUpdate.transferred && sealUpdate.previousHolder && outcome !== 'victory'
+            ? createImperialSealModal(sealUpdate.previousHolder, cur.scenarioId)
+            : null;
+        const redHareModal =
+          redHareUpdate.transferred && redHareUpdate.previousHolder && outcome !== 'victory'
+            ? createRedHareHalberdModal(redHareUpdate.previousHolder, cur.scenarioId)
+            : null;
+        const greatFireModal =
+          greatFireUpdate.acquiredNow && outcome !== 'victory'
+            ? createGreatFireMasteryModal()
+            : null;
+        const rewardModal = sealModal ?? redHareModal ?? greatFireModal;
+        if (rewardModal) {
+          sound.playDrum();
+        }
 
         const bonusText = battleBonusTags.length > 0 ? ` · ${battleBonusTags.join(' · ')}` : '';
         const logEntry: ChronicleEntry = {
@@ -560,13 +701,53 @@ export default function App() {
           text: battle.attackerWon
             ? `${selected.name}군(${res.sentTroops}명)이 ${target.name}을(를) 점령했습니다! (잔여 ${finalCapturedTroops}${bonusText})`
             : `${target.name} 공격이 실패했습니다 (수비 잔여 ${battle.remainingTroops}${
-                battle.fireBonusApplied ? ' · 이릉 +20%' : ''
+                battle.fireBonusApplied ? ' · 화계 +20%' : ''
               })`,
           faction: cur.playerFaction,
           highlight: 'battle',
         };
 
         const extraLogs: ChronicleEntry[] = [logEntry];
+        if (battle.attackerWon && battle.pioneerBonus) {
+          extraLogs.unshift({
+            id: uid('pioneer'),
+            turn: cur.turn,
+            text: `🚩 ${target.name} 개척 보급! 중립 지역 성지 점령으로 병력 +${battle.pioneerBonus} 합류`,
+            faction: cur.playerFaction,
+            highlight: 'event',
+          });
+        }
+        if (sealUpdate.transferred && sealUpdate.previousHolder) {
+          extraLogs.unshift({
+            id: uid('seal-log'),
+            turn: cur.turn,
+            text: `👑 [옥새] ${getScenarioFactionLabel(cur.playerFaction, cur.scenarioId)}이(가) ${getScenarioFactionLabel(sealUpdate.previousHolder, cur.scenarioId)}을(를) 토벌하고 전국옥쇄를 손에 넣었습니다!`,
+            faction: cur.playerFaction,
+            highlight: 'event',
+          });
+        }
+        if (redHareUpdate.transferred && redHareUpdate.previousHolder) {
+          extraLogs.unshift({
+            id: uid('halberd-log'),
+            turn: cur.turn,
+            text: formatRedHareHalberdAiLog(
+              cur.playerFaction,
+              redHareUpdate.previousHolder,
+              cur.scenarioId
+            ),
+            faction: cur.playerFaction,
+            highlight: 'event',
+          });
+        }
+        if (greatFireUpdate.acquiredNow) {
+          extraLogs.unshift({
+            id: uid('greatfire-log'),
+            turn: cur.turn,
+            text: formatGreatFireMasteryAiLog(cur.playerFaction),
+            faction: cur.playerFaction,
+            highlight: 'great_fire',
+          });
+        }
         if (eliminationRewardText) {
           extraLogs.unshift({
             id: uid('elim-reward'),
@@ -584,15 +765,29 @@ export default function App() {
             highlight: 'lubu',
           });
         }
+        if (ytSurrenderNotice) {
+          extraLogs.unshift({
+            id: uid('yt-surrender-reserved'),
+            turn: cur.turn,
+            text: ytSurrenderNotice,
+            faction: cur.playerFaction,
+            highlight: 'event',
+          });
+        }
 
         if (battle.attackerWon) {
+          const reactionOverride = ytSurrenderNotice ?? eliminationRewardText ?? undefined;
           triggerLordReaction(
             'victory',
             !cur.lubuDefeated && defeatedAmbushNow ? 'lubu_defeated' : 'attack_win',
-            eliminationRewardText ? 2600 : 1500,
-            eliminationRewardText ?? undefined
+            reactionOverride ? 2800 : 1500,
+            reactionOverride
           );
           const cutInExtras = battleBonusTags.length > 0 ? ` (${battleBonusTags.join(', ')})` : '';
+          const attackerCutInName =
+            cur.scenarioId === 'warlords_195' && battle.attackerFaction === 'wei'
+              ? getScenarioFactionLabel(battle.attackerFaction, cur.scenarioId)
+              : FACTIONS[battle.attackerFaction].ruler;
           showBattleCutIn({
             kind: 'capture',
             cityName: target.name,
@@ -601,10 +796,14 @@ export default function App() {
             attackerEmotion: 'victory',
             defenderEmotion: 'defeat',
             headline: `⚔️ ${target.name} 점령!`,
-            subline: `${FACTIONS[battle.attackerFaction].ruler} 승 · 잔여 ${finalCapturedTroops}명${cutInExtras}`,
+            subline: `${attackerCutInName} 승 · 잔여 ${finalCapturedTroops}명${cutInExtras}`,
           });
         } else {
           triggerLordReaction('defeat', 'attack_lose', 1500);
+          const defenderCutInName =
+            cur.scenarioId === 'warlords_195' && battle.defenderFaction === 'wei'
+              ? getScenarioFactionLabel(battle.defenderFaction, cur.scenarioId)
+              : FACTIONS[battle.defenderFaction].ruler;
           showBattleCutIn({
             kind: 'defend',
             cityName: target.name,
@@ -613,7 +812,7 @@ export default function App() {
             attackerEmotion: 'defeat',
             defenderEmotion: 'victory',
             headline: `🛡️ ${target.name} 수성 성공!`,
-            subline: `${FACTIONS[battle.defenderFaction].ruler} 방어 · 잔여 ${battle.remainingTroops}명`,
+            subline: `${defenderCutInName} 방어 · 잔여 ${battle.remainingTroops}명`,
           });
         }
 
@@ -630,6 +829,13 @@ export default function App() {
           selectedCityId: battle.attackerWon ? targetId : selected.id,
           commandMode: 'idle',
           lubuDefeated: prev.lubuDefeated || defeatedAmbushNow,
+          imperialSealHolder: sealUpdate.nextSealHolder,
+          redHareHalberdHolder: redHareUpdate.nextHolder,
+          guaranteedGreatFireFaction: greatFireUpdate.nextMasteryFaction,
+          yellowTurbanDefeatedBy: ytDefeatUpdate.yellowTurbanDefeatedBy,
+          pendingYellowTurbanSurrender:
+            prev.pendingYellowTurbanSurrender || ytDefeatUpdate.pendingYellowTurbanSurrender,
+          pendingEvent: rewardModal ?? prev.pendingEvent,
           chronicle: [...extraLogs, ...prev.chronicle].slice(0, 30),
           stats: {
             ...prev.stats,
@@ -660,7 +866,9 @@ export default function App() {
           cur.cities,
           selected.id,
           targetId,
-          cur.fireBonusRateThisTurn
+          cur.fireBonusRateThisTurn,
+          Math.random,
+          cur.guaranteedGreatFireFaction
         );
         if (!res) return;
 
@@ -788,7 +996,11 @@ export default function App() {
 
     let workingCities = startSnap.cities;
     let workingAmbushDefeated = startSnap.lubuDefeated;
-    const newLogs: ChronicleEntry[] = [];
+    let workingSealHolder = startSnap.imperialSealHolder;
+    let workingRedHareHolder = startSnap.redHareHalberdHolder;
+    let workingGreatFireFaction = startSnap.guaranteedGreatFireFaction;
+    let workingYtDefeatedBy = startSnap.yellowTurbanDefeatedBy;
+    let workingPendingYtSurrender = startSnap.pendingYellowTurbanSurrender;
     const currentTurn = startSnap.turn;
     const playerFaction = startSnap.playerFaction;
     const ambushTargetFaction = startSnap.lubuTargetFaction;
@@ -812,7 +1024,9 @@ export default function App() {
           aiFaction,
           ambushTargetFaction,
           playerFaction,
-          startSnap.scenarioId
+          startSnap.scenarioId,
+          workingSealHolder,
+          workingRedHareHolder
         );
         if (!plan) break;
 
@@ -825,7 +1039,12 @@ export default function App() {
             plan.toId,
             plan.ratio,
             Math.random,
-            { playerFaction, scenarioId: startSnap.scenarioId }
+            {
+              playerFaction,
+              scenarioId: startSnap.scenarioId,
+              imperialSealHolder: workingSealHolder,
+              redHareHalberdHolder: workingRedHareHolder,
+            }
           );
           if (res && res.battle) {
             spawnArrow(plan.fromId, plan.toId, aiFaction, res.sentTroops, 'attack', 550);
@@ -839,12 +1058,83 @@ export default function App() {
             ) {
               workingAmbushDefeated = true;
             }
+            const sealUpdate = res.battle.attackerWon
+              ? resolveImperialSealInheritance(
+                  workingSealHolder,
+                  aiFaction,
+                  res.battle.defenderFaction,
+                  workingCities
+                )
+              : {
+                  nextSealHolder: workingSealHolder,
+                  transferred: false,
+                  previousHolder: null,
+                };
+            workingSealHolder = sealUpdate.nextSealHolder;
+
+            const redHareUpdate = res.battle.attackerWon
+              ? resolveRedHareHalberdInheritance(
+                  workingRedHareHolder,
+                  aiFaction,
+                  res.battle.defenderFaction,
+                  workingCities
+                )
+              : {
+                  nextHolder: workingRedHareHolder,
+                  transferred: false,
+                  previousHolder: null,
+                };
+            workingRedHareHolder = redHareUpdate.nextHolder;
+
+            const greatFireUpdate = res.battle.attackerWon
+              ? resolveMengHuoDefeatMastery(
+                  startSnap.scenarioId,
+                  aiFaction,
+                  res.battle.defenderFaction,
+                  workingCities,
+                  workingGreatFireFaction
+                )
+              : {
+                  acquiredNow: false,
+                  nextMasteryFaction: workingGreatFireFaction,
+                };
+            workingGreatFireFaction = greatFireUpdate.nextMasteryFaction;
+
+            const ytUpdate = res.battle.attackerWon
+              ? resolveYellowTurbanDefeat(
+                  startSnap.scenarioId,
+                  aiFaction,
+                  res.battle.defenderFaction,
+                  workingCities,
+                  workingYtDefeatedBy
+                )
+              : {
+                  defeatedNow: false,
+                  yellowTurbanDefeatedBy: workingYtDefeatedBy,
+                  pendingYellowTurbanSurrender: false,
+                };
+            if (ytUpdate.defeatedNow) {
+              workingYtDefeatedBy = ytUpdate.yellowTurbanDefeatedBy;
+              workingPendingYtSurrender = true;
+            }
+
             sound.playClash();
             if (aiFaction === ambushFaction) {
               triggerLubuReaction('attack', 1200);
             }
             const capturedTroops =
-              res.battle.remainingTroops + (res.battle.plunderBonus ?? 0);
+              res.battle.remainingTroops +
+              (res.battle.plunderBonus ?? 0) +
+              (res.battle.pioneerBonus ?? 0);
+            const aiShortName = getScenarioFactionShortLabel(aiFaction, startSnap.scenarioId);
+            const aiCutInName =
+              startSnap.scenarioId === 'warlords_195' && aiFaction === 'wei'
+                ? getScenarioFactionLabel(aiFaction, startSnap.scenarioId)
+                : FACTIONS[aiFaction].ruler;
+            const playerCutInName =
+              startSnap.scenarioId === 'warlords_195' && playerFaction === 'wei'
+                ? getScenarioFactionLabel(playerFaction, startSnap.scenarioId)
+                : FACTIONS[playerFaction].ruler;
             if (res.battle.defenderFaction === playerFaction) {
               triggerShake();
               if (res.battle.attackerWon) {
@@ -857,7 +1147,7 @@ export default function App() {
                   attackerEmotion: 'victory',
                   defenderEmotion: 'defeat',
                   headline: `⚔️ ${toName} 점령!`,
-                  subline: `${FACTIONS[aiFaction].ruler} 침공 · 잔여 ${capturedTroops}명`,
+                  subline: `${aiCutInName} 침공 · 잔여 ${capturedTroops}명`,
                 });
               } else {
                 triggerLordReaction('defend', 'defend_win', 1500);
@@ -869,34 +1159,95 @@ export default function App() {
                   attackerEmotion: 'defeat',
                   defenderEmotion: 'victory',
                   headline: `🛡️ ${toName} 수성 성공!`,
-                  subline: `${FACTIONS[playerFaction].ruler} 방어 · 잔여 ${res.battle.remainingTroops}명`,
+                  subline: `${playerCutInName} 방어 · 잔여 ${res.battle.remainingTroops}명`,
                 });
               }
             }
+            const aiBurstSub = res.battle.attackerWon
+              ? res.battle.pioneerBonus
+                ? `개척 +${res.battle.pioneerBonus}`
+                : res.battle.plunderBonus
+                  ? `약탈 +${res.battle.plunderBonus}`
+                  : undefined
+              : undefined;
             spawnBurst(
               plan.toId,
               res.battle.attackerWon ? 'capture' : 'clash',
-              res.battle.attackerWon ? `${FACTIONS[aiFaction].shortName} 점령` : '방어 성공',
+              res.battle.attackerWon ? `${aiShortName} 점령` : '방어 성공',
               res.battle.attackerWon ? FACTIONS[aiFaction].color : '#594b3a',
               950,
-              res.battle.attackerWon && res.battle.plunderBonus
-                ? { subLabel: `약탈 +${res.battle.plunderBonus}` }
-                : undefined
+              aiBurstSub ? { subLabel: aiBurstSub } : undefined
             );
-            newLogs.unshift({
-              id: uid('ailog'),
-              turn: currentTurn,
-              text: res.battle.attackerWon
-                ? `${FACTIONS[aiFaction].shortName}(${fromName})이 ${toName}을(를) 점령했습니다.`
-                : `${FACTIONS[aiFaction].shortName}의 ${toName} 공격이 격퇴되었습니다.`,
-              faction: aiFaction,
-              highlight: res.battle.defenderFaction === playerFaction ? 'battle' : 'normal',
-            });
+            const aiBattleLogs: ChronicleEntry[] = [
+              {
+                id: uid('ailog'),
+                turn: currentTurn,
+                text: res.battle.attackerWon
+                  ? `${aiShortName}(${fromName})이 ${toName}을(를) 점령했습니다.`
+                  : `${aiShortName}의 ${toName} 공격이 격퇴되었습니다.`,
+                faction: aiFaction,
+                highlight: res.battle.defenderFaction === playerFaction ? 'battle' : 'normal',
+              },
+            ];
+            if (res.battle.attackerWon && res.battle.pioneerBonus) {
+              aiBattleLogs.unshift({
+                id: uid('ai-pioneer'),
+                turn: currentTurn,
+                text: `🚩 ${toName} 개척 보급! 중립 지역 성지 점령으로 병력 +${res.battle.pioneerBonus} 합류`,
+                faction: aiFaction,
+                highlight: 'event',
+              });
+            }
+            if (sealUpdate.transferred && sealUpdate.previousHolder) {
+              aiBattleLogs.unshift({
+                id: uid('ai-seal'),
+                turn: currentTurn,
+                text: `👑 [옥새] ${getScenarioFactionLabel(aiFaction, startSnap.scenarioId)}이(가) ${getScenarioFactionLabel(sealUpdate.previousHolder, startSnap.scenarioId)}을(를) 토벌하고 전국옥쇄를 손에 넣었습니다!`,
+                faction: aiFaction,
+                highlight: 'event',
+              });
+            }
+            if (redHareUpdate.transferred && redHareUpdate.previousHolder) {
+              aiBattleLogs.unshift({
+                id: uid('ai-halberd'),
+                turn: currentTurn,
+                text: formatRedHareHalberdAiLog(
+                  aiFaction,
+                  redHareUpdate.previousHolder,
+                  startSnap.scenarioId
+                ),
+                faction: aiFaction,
+                highlight: 'event',
+              });
+            }
+            if (greatFireUpdate.acquiredNow) {
+              aiBattleLogs.unshift({
+                id: uid('ai-greatfire'),
+                turn: currentTurn,
+                text: formatGreatFireMasteryAiLog(aiFaction),
+                faction: aiFaction,
+                highlight: 'great_fire',
+              });
+            }
+            if (ytUpdate.defeatedNow) {
+              aiBattleLogs.unshift({
+                id: uid('ai-yt-defeat'),
+                turn: currentTurn,
+                text: formatYellowTurbanDefeatSurrenderLog(aiFaction, playerFaction),
+                faction: aiFaction,
+                highlight: 'event',
+              });
+            }
             setState((prev) => ({
               ...prev,
               cities: workingCities,
               lubuDefeated: workingAmbushDefeated,
-              chronicle: [newLogs[0], ...prev.chronicle].slice(0, 30),
+              imperialSealHolder: workingSealHolder,
+              redHareHalberdHolder: workingRedHareHolder,
+              guaranteedGreatFireFaction: workingGreatFireFaction,
+              yellowTurbanDefeatedBy: workingYtDefeatedBy,
+              pendingYellowTurbanSurrender: workingPendingYtSurrender,
+              chronicle: [...aiBattleLogs, ...prev.chronicle].slice(0, 30),
             }));
             await delay(260);
           }
@@ -924,6 +1275,9 @@ export default function App() {
             phase: 'defeat',
             cities: workingCities,
             lubuDefeated: workingAmbushDefeated,
+            imperialSealHolder: workingSealHolder,
+            redHareHalberdHolder: workingRedHareHolder,
+            guaranteedGreatFireFaction: workingGreatFireFaction,
             isAiTurn: false,
             activeAiFaction: null,
           }));
@@ -934,21 +1288,29 @@ export default function App() {
 
     if (aiAbortRef.current !== runToken) return;
 
-    const growth = applyEndOfRoundGrowth(workingCities, startSnap.scenarioId);
+    const growth = applyEndOfRoundGrowth(workingCities, startSnap.scenarioId, workingSealHolder);
     workingCities = growth.cities;
     const capitalBurstIds = new Set<CityId>();
     const capitalBurstTag = scenario.capitalCityIds.length > 1 ? '수도' : '황성';
     for (const item of growth.capitalBonusCities) {
       capitalBurstIds.add(item.cityId);
-      spawnBurst(item.cityId, 'recruit', `+${item.amount} ${capitalBurstTag}`, '#b8860b', 1000);
+      const alsoSeal = growth.imperialSealBonusCityId === item.cityId;
+      spawnBurst(
+        item.cityId,
+        'recruit',
+        `+${item.amount} ${capitalBurstTag}`,
+        '#b8860b',
+        1050,
+        alsoSeal ? { subLabel: '+12 옥새' } : undefined
+      );
     }
     for (const cid of growth.yuanshaoBonusCities) {
-      if (!capitalBurstIds.has(cid)) {
+      if (!capitalBurstIds.has(cid) && growth.imperialSealBonusCityId !== cid) {
         spawnBurst(cid, 'recruit', '+6 명문', FACTIONS.yuanshao.color, 900);
       }
     }
-    if (growth.yuanshuBonusCityId && !capitalBurstIds.has(growth.yuanshuBonusCityId)) {
-      spawnBurst(growth.yuanshuBonusCityId, 'recruit', '+20 옥새', FACTIONS.yuanshu.color, 1000);
+    if (growth.imperialSealBonusCityId && !capitalBurstIds.has(growth.imperialSealBonusCityId)) {
+      spawnBurst(growth.imperialSealBonusCityId, 'recruit', '+12 옥새', '#b8860b', 1050);
     }
 
     const nextTurn = currentTurn + 1;
@@ -972,6 +1334,12 @@ export default function App() {
       workingCities = ambushCheck.cities;
       nextAmbushSpawned = true;
       nextAmbushTarget = ambushCheck.victimFaction ?? null;
+      if (ambushCheck.imperialSealHolder) {
+        workingSealHolder = ambushCheck.imperialSealHolder;
+      }
+      if (ambushCheck.redHareHalberdHolder) {
+        workingRedHareHolder = ambushCheck.redHareHalberdHolder;
+      }
       pendingEvent = ambushCheck.eventModal;
 
       const spawnedFaction = ambushCheck.ambushFaction ?? ambushFaction;
@@ -1008,8 +1376,16 @@ export default function App() {
         workingCities,
         playerFaction,
         Math.random,
-        startSnap.scenarioId
+        startSnap.scenarioId,
+        {
+          pendingYellowTurbanSurrender: workingPendingYtSurrender,
+          yellowTurbanDefeatedBy: workingYtDefeatedBy,
+          guaranteedGreatFireFaction: workingGreatFireFaction,
+        }
       );
+      if (ev.consumedYellowTurbanSurrender) {
+        workingPendingYtSurrender = false;
+      }
       workingCities = ev.cities;
       pendingEvent = ev.eventModal;
       nextMaxFireUses = ev.maxFireUsesThisTurn;
@@ -1018,17 +1394,34 @@ export default function App() {
 
       if (ev.eventModal.type === 'southeast_wind') {
         sound.playFire();
+      } else if (
+        ev.eventModal.type === 'yellow_turban_surrender' &&
+        ev.eventModal.conquerorFaction === playerFaction
+      ) {
+        sound.playFanfare();
       } else {
         sound.playDrum();
       }
-      if (ev.targetCityId) {
+
+      if (ev.eventModal.type === 'yellow_turban_surrender' && ev.affectedCityIds?.length) {
+        const conquerorColor = ev.eventModal.conquerorFaction
+          ? FACTIONS[ev.eventModal.conquerorFaction].color
+          : ev.eventModal.accentColor;
+        for (const cid of ev.affectedCityIds) {
+          spawnBurst(cid, 'recruit', '+20 투항', conquerorColor, 1350);
+        }
+      } else if (ev.targetCityId) {
         spawnBurst(ev.targetCityId, 'recruit', ev.eventModal.title, ev.eventModal.accentColor, 1200);
       }
 
       turnStartLogs.push({
         id: uid('ev-log'),
         turn: nextTurn,
-        text: `[돌발 사건] ${ev.eventModal.title} — ${ev.eventModal.effectSummary}`,
+        text:
+          ev.eventModal.type === 'yellow_turban_surrender'
+            ? `${ev.eventModal.title} — ${ev.eventModal.effectSummary}`
+            : `[돌발 사건] ${ev.eventModal.title} — ${ev.eventModal.effectSummary}`,
+        faction: ev.eventModal.conquerorFaction,
         highlight: 'event',
       });
     }
@@ -1071,6 +1464,11 @@ export default function App() {
         workingAmbushDefeated ||
         hasDefeatedAmbush(nextAmbushSpawned, workingCities, ambushFaction),
       lubuTargetFaction: nextAmbushTarget,
+      imperialSealHolder: workingSealHolder,
+      redHareHalberdHolder: workingRedHareHolder,
+      guaranteedGreatFireFaction: workingGreatFireFaction,
+      yellowTurbanDefeatedBy: workingYtDefeatedBy,
+      pendingYellowTurbanSurrender: workingPendingYtSurrender,
       isAiTurn: false,
       activeAiFaction: null,
       pendingEvent: finalOutcome ? null : pendingEvent,
@@ -1159,8 +1557,15 @@ export default function App() {
     [state.cities, state.playerFaction]
   );
   const remainingFireUses = Math.max(0, state.maxFireUsesThisTurn - state.fireUsesThisTurn);
-  const fireRange = getFireDamageRange(state.fireBonusRateThisTurn, state.playerFaction);
-  const fireDamageRangeText = `${fireRange.minPct}~${fireRange.maxPct}%`;
+  const playerHasGreatFire = state.guaranteedGreatFireFaction === state.playerFaction;
+  const fireRange = getFireDamageRange(
+    state.fireBonusRateThisTurn,
+    state.playerFaction,
+    playerHasGreatFire
+  );
+  const fireDamageRangeText = playerHasGreatFire
+    ? `${fireRange.maxPct}% 확정!`
+    : `${fireRange.minPct}~${fireRange.maxPct}%`;
   const nextFireApCost = getFireApCost(state.playerFaction, state.fireUsesThisTurn);
   const southeastWindActive = state.maxFireUsesThisTurn > BASE_MAX_FIRE_USES;
 
@@ -1196,7 +1601,6 @@ export default function App() {
   }
 
   // Stage 3: Battlefield
-  const playerInfo = FACTIONS[state.playerFaction];
   const selectedCity = state.selectedCityId ? state.cities[state.selectedCityId] : null;
   const ambushFaction = currentScenario.ambushFaction;
 
@@ -1239,8 +1643,12 @@ export default function App() {
             <span aria-hidden="true" className="text-[#786a56]">
               ·
             </span>
-            <span className="tabular-nums font-medium text-[#e4d8c0] whitespace-nowrap">
-              {playerInfo.shortName} {counts[state.playerFaction]}/15
+            <span
+              data-testid="hud-player-territory"
+              className="tabular-nums font-medium text-[#e4d8c0] whitespace-nowrap"
+            >
+              {getScenarioFactionShortLabel(state.playerFaction, state.scenarioId)}{' '}
+              {counts[state.playerFaction]}/15
             </span>
             <span aria-hidden="true" className="text-[#786a56]">
               ·
@@ -1354,10 +1762,14 @@ export default function App() {
         luoyang={state.cities.luoyang}
         lubuSpawned={state.lubuSpawned}
         playerFaction={state.playerFaction}
+        imperialSealHolder={state.imperialSealHolder}
+        redHareHalberdHolder={state.redHareHalberdHolder}
+        guaranteedGreatFireFaction={state.guaranteedGreatFireFaction}
       />
 
       {/* Slim Lord Portrait & Speech Bubble Bar (+ Active Ambush Alert Badge) — Outside SVG map */}
       <LordStatusBar
+        scenarioId={state.scenarioId}
         playerFaction={state.playerFaction}
         lordEmotion={lordEmotion}
         lordLine={lordLine}
@@ -1371,6 +1783,9 @@ export default function App() {
         remainingFireUses={remainingFireUses}
         fireDamageRangeText={fireDamageRangeText}
         freeTransportUsedThisTurn={state.freeTransportUsedThisTurn}
+        imperialSealHolder={state.imperialSealHolder}
+        redHareHalberdHolder={state.redHareHalberdHolder}
+        guaranteedGreatFireFaction={state.guaranteedGreatFireFaction}
       />
 
       {/* Main Playfield */}
@@ -1379,6 +1794,7 @@ export default function App() {
           {battleCutIn && (
             <BattleCutIn
               key={battleCutIn.id}
+              scenarioId={state.scenarioId}
               cutIn={battleCutIn}
               onDismiss={dismissBattleCutIn}
             />
@@ -1390,6 +1806,8 @@ export default function App() {
             ap={state.ap}
             freeTransportUsedThisTurn={state.freeTransportUsedThisTurn}
             firedCitiesThisTurn={state.firedCitiesThisTurn}
+            imperialSealHolder={state.imperialSealHolder}
+            redHareHalberdHolder={state.redHareHalberdHolder}
             selectedCityId={state.selectedCityId}
             commandMode={state.commandMode}
             marchRatio={state.marchRatio}
@@ -1413,6 +1831,9 @@ export default function App() {
             maxFireUsesThisTurn={state.maxFireUsesThisTurn}
             fireBonusRateThisTurn={state.fireBonusRateThisTurn}
             freeTransportUsedThisTurn={state.freeTransportUsedThisTurn}
+            imperialSealHolder={state.imperialSealHolder}
+            redHareHalberdHolder={state.redHareHalberdHolder}
+            guaranteedGreatFireFaction={state.guaranteedGreatFireFaction}
             isAiTurn={state.isAiTurn}
             activeAiFaction={state.activeAiFaction}
             chronicle={state.chronicle}

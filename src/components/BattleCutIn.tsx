@@ -1,6 +1,6 @@
-import { FACTIONS } from '../game/data';
+import { FACTIONS, getScenarioFactionLabel } from '../game/data';
 import type { PortraitEmotion } from '../game/portraits';
-import type { FactionId, FireResultGrade } from '../game/types';
+import type { FactionId, FireResultGrade, ScenarioId } from '../game/types';
 import { LordPortrait } from './LordPortrait';
 
 export interface BattleCutInData {
@@ -17,6 +17,7 @@ export interface BattleCutInData {
 }
 
 interface BattleCutInProps {
+  scenarioId?: ScenarioId;
   cutIn: BattleCutInData;
   onDismiss: () => void;
 }
@@ -42,9 +43,21 @@ const ACCENT_BY_KIND: Record<
   },
 };
 
-export function BattleCutIn({ cutIn, onDismiss }: BattleCutInProps) {
+export function BattleCutIn({
+  scenarioId = 'three_kingdoms',
+  cutIn,
+  onDismiss,
+}: BattleCutInProps) {
   const attacker = FACTIONS[cutIn.attackerFaction];
   const defender = FACTIONS[cutIn.defenderFaction];
+  const attackerLabel =
+    scenarioId === 'warlords_195' && cutIn.attackerFaction === 'wei'
+      ? getScenarioFactionLabel(cutIn.attackerFaction, scenarioId)
+      : attacker.ruler;
+  const defenderLabel =
+    scenarioId === 'warlords_195' && cutIn.defenderFaction === 'wei'
+      ? getScenarioFactionLabel(cutIn.defenderFaction, scenarioId)
+      : defender.ruler;
   const baseTheme = ACCENT_BY_KIND[cutIn.kind];
   const isGreatFire = cutIn.kind === 'fire' && cutIn.fireGrade === 'great';
   const isMinorFire = cutIn.kind === 'fire' && cutIn.fireGrade === 'minor';
@@ -86,11 +99,12 @@ export function BattleCutIn({ cutIn, onDismiss }: BattleCutInProps) {
         <div className="flex shrink-0 flex-col items-center">
           <LordPortrait
             faction={cutIn.attackerFaction}
+            scenarioId={scenarioId}
             emotion={cutIn.attackerEmotion}
             size="sm"
           />
           <span className="mt-0.5 text-[10px] font-bold text-[#e6d8be] whitespace-nowrap">
-            {attacker.ruler}
+            {attackerLabel}
           </span>
         </div>
 
@@ -133,11 +147,12 @@ export function BattleCutIn({ cutIn, onDismiss }: BattleCutInProps) {
         <div className="flex shrink-0 flex-col items-center">
           <LordPortrait
             faction={cutIn.defenderFaction}
+            scenarioId={scenarioId}
             emotion={cutIn.defenderEmotion}
             size="sm"
           />
           <span className="mt-0.5 text-[10px] font-bold text-[#e6d8be] whitespace-nowrap">
-            {defender.ruler}
+            {defenderLabel}
           </span>
         </div>
       </button>

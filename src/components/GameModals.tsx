@@ -7,10 +7,16 @@ import {
   RotateCcw,
   ScrollText,
   Share2,
+  Swords,
   Trophy,
   X,
 } from 'lucide-react';
-import { FACTIONS, VICTORY_RANK_GUIDE_TEXT, VICTORY_RANK_STYLES } from '../game/data';
+import {
+  FACTIONS,
+  VICTORY_RANK_GUIDE_TEXT,
+  VICTORY_RANK_STYLES,
+  getScenarioFactionLabel,
+} from '../game/data';
 import { calculateAchievementScore, calculateVictoryRank } from '../game/engine';
 import { AMBUSH_TAUNT_LINES, PORTRAIT_CROPS } from '../game/portraits';
 import { DEFAULT_SCENARIO_ID, getScenarioConfig } from '../game/scenarios';
@@ -178,6 +184,52 @@ export function EventModal({ event, onClose }: EventModalProps) {
               </p>
             </div>
           </div>
+        ) : event.type === 'yellow_turban_surrender' ? (
+          <div
+            data-testid="yt-surrender-stage"
+            className="border-b border-[#dcc48a] bg-gradient-to-b from-[#f6e6bc] via-[#f8edd0] to-[#faf3e3] px-6 pt-5 pb-4 text-center"
+          >
+            <div className="mb-3 flex items-center justify-center gap-3">
+              <div className="flex flex-col items-center">
+                <LordPortrait
+                  faction={event.portraitFaction ?? 'yellow_turban'}
+                  emotion="defeat"
+                  size="md"
+                />
+                <span className="mt-1 text-[10px] font-bold text-[#7c5608]">황건적 잔당</span>
+              </div>
+              {event.conquerorFaction && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="font-display text-lg font-black text-[#9a6c04]"
+                  >
+                    →
+                  </span>
+                  <div className="flex flex-col items-center">
+                    <LordPortrait
+                      faction={event.conquerorFaction}
+                      emotion="victory"
+                      size="md"
+                    />
+                    <span
+                      className="mt-1 text-[10px] font-bold"
+                      style={{ color: FACTIONS[event.conquerorFaction].darkColor }}
+                    >
+                      {FACTIONS[event.conquerorFaction].ruler}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+            <p className="text-xs font-bold tracking-wide text-[#8a6006]">{event.subtitle}</p>
+            <h2
+              id="event-modal-title"
+              className="mt-0.5 font-display text-xl font-black text-[#1e1a15] break-keep"
+            >
+              {event.title}
+            </h2>
+          </div>
         ) : (
           <div className="px-6 pt-6">
             <div className="mb-3 flex items-center gap-2.5">
@@ -186,7 +238,13 @@ export function EventModal({ event, onClose }: EventModalProps) {
                 style={{ backgroundColor: event.accentColor }}
                 aria-hidden="true"
               >
-                <Flame className="h-5 w-5" />
+                {event.type === 'imperial_seal' ? (
+                  <Crown className="h-5 w-5" />
+                ) : event.type === 'red_hare_halberd' ? (
+                  <Swords className="h-5 w-5" />
+                ) : (
+                  <Flame className="h-5 w-5" />
+                )}
               </div>
               <div>
                 <p className="text-xs font-semibold text-[#6b5b47]">{event.subtitle}</p>
@@ -201,7 +259,11 @@ export function EventModal({ event, onClose }: EventModalProps) {
           </div>
         )}
 
-        <div className={isAmbush ? 'p-5 sm:p-6' : 'px-6 pb-6'}>
+        <div
+          className={
+            isAmbush || event.type === 'yellow_turban_surrender' ? 'p-5 sm:p-6' : 'px-6 pb-6'
+          }
+        >
           {isAmbush && (
             <div
               className="mb-2.5 flex items-center gap-1.5 text-xs font-bold"
@@ -418,13 +480,15 @@ export function SettlementModal({
         <div className="mb-4 flex items-center justify-between gap-2.5 border-b border-[#dfd0b3] pb-4 sm:gap-3">
           <LordPortrait
             faction={playerFaction}
+            scenarioId={scenarioId}
             emotion={isVictory ? 'victory' : 'defeat'}
             size="md"
           />
 
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[#6e5d47]">
-              {scenario.name} · {faction.name} [{faction.traitName}] · 제 {turn}턴
+              {scenario.name} · {getScenarioFactionLabel(playerFaction, scenarioId)} [
+              {faction.traitName}] · 제 {turn}턴
             </p>
             <h2
               id="settlement-modal-title"
@@ -818,6 +882,9 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
                 <strong>-40%</strong> · 대화재 <strong>-55%</strong>(육손은 -45%/-60%)가 발동합니다. 등갑군(맹획)은 화공 피해 1.5배를 입습니다.
               </li>
               <li>
+                <strong>개척 보급</strong>: 중립 지역 성지 점령 시 의병 +10 즉시 합류 (전 시나리오 주요 군주 공통).
+              </li>
+              <li>
                 {scenario.capitalCityIds.length > 1 ? (
                   <>
                     <strong>삼국 수도 (성도·허창·건업)</strong>: 점령 세력에게 성지마다 매 턴 추가
@@ -842,10 +909,16 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
             <ul className="mt-1.5 space-y-1 text-xs leading-relaxed">
               {scenario.majorFactions.map((fid) => {
                 const f = FACTIONS[fid];
+                const detailedSummary =
+                  fid === 'sunjian'
+                    ? '공격 +15% (중립 지역 성지 공격 시 +25%) · 출진 시 최소 잔류 1명'
+                    : f.traitSummary;
                 return (
                   <li key={fid}>
-                    <strong style={{ color: f.color }}>{f.name}</strong> — [{f.traitName}]{' '}
-                    {f.traitSummary}
+                    <strong style={{ color: f.color }}>
+                      {getScenarioFactionLabel(fid, scenarioId)}
+                    </strong>{' '}
+                    — [{f.traitName}] {detailedSummary}
                   </li>
                 );
               })}
@@ -861,16 +934,52 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
               돌발 사건 및 {scenario.ambushTitle}
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed">
-              매 3턴(3, 6, 9턴...)마다 돌발 사건이 발생합니다. 또한 5턴 이후 주요 3세력 중 선두가
-              영토 6~11개를 차지하고 2위와 3개 이상 차이를 벌리면, 취약한 후방 거점에서{' '}
-              <strong>{ambushInfo.name}</strong>이 궐기합니다.{' '}
-              {scenario.ambushFaction === 'yellow_turban'
-                ? '황건적은 취약 거점 최대 2곳에서 동시에 봉기합니다. '
-                : scenario.ambushFaction === 'menghuo'
-                  ? '남만군(맹획)은 삼국 수도(성도·허창·건업)를 제외한 비수도 거점에서만 봉기합니다. '
-                  : ''}
+              매 3턴(3, 6, 9턴...)마다 돌발 사건이 발생합니다.{' '}
+              {scenario.id === 'warlords_195' ? (
+                <>
+                  「195 군웅할거」에서는 3턴 시작 시 중·남부 중립 지역 성지에서{' '}
+                  <strong>{ambushInfo.name}</strong>이 독립하며, 옥새 보유 세력을 멸망시키면{' '}
+                  <strong>[옥새] (방어 +10% · 매 턴 본진 +12)</strong> 능력을 영구 계승합니다.{' '}
+                </>
+              ) : (
+                <>
+                  또한 5턴 이후 주요 3세력 중 선두가 영토 6~11개를 차지하고 2위와 3개 이상 차이를
+                  벌리면, 취약한 후방 거점에서 <strong>{ambushInfo.name}</strong>이 궐기합니다.{' '}
+                  {scenario.ambushFaction === 'yellow_turban'
+                    ? '황건적은 취약 거점 최대 2곳에서 동시에 봉기하며, 황건적을 완전히 토벌하면 다음 정기 이벤트 시 「황건적 잔당의 투항」이 발동해 토벌 군주의 모든 성지에 병력 +20이 충원됩니다. '
+                    : scenario.ambushFaction === 'menghuo'
+                      ? '남만군(맹획)은 삼국 수도(성도·허창·건업)를 제외한 비수도 거점에서만 봉기하며, 맹획을 토벌한 군주는 [대화계]를 깨우쳐 이후 모든 화공이 100% 대화재로 발동합니다. '
+                      : '여포를 토벌해 멸망시키면 [적토·화극]을 계승하여 영구적으로 공격력 +15% 보너스를 얻습니다(보유 세력 멸망 시 재계승). '}
+                </>
+              )}
               {ambushInfo.name}을 멸망시키면 통일 시 <strong>+1,500점</strong> 보너스를 받습니다.
             </p>
+            <div
+              data-testid="rules-ambush-rewards-summary"
+              className="mt-2.5 rounded-md border border-[#d6c5a3] bg-[#f3ead6] px-3 py-2 text-xs leading-relaxed"
+            >
+              <p className="font-display font-bold text-[#2b2217]">
+                시나리오별 돌발 세력 토벌 보상 요약
+              </p>
+              <ul className="mt-1 space-y-0.5 text-[11.5px] text-[#453a2d]">
+                <li>
+                  • <strong>208 삼국정립 · 여포</strong>: <strong>[적토·화극]</strong> 공격 +15%
+                  (계승)
+                </li>
+                <li>
+                  • <strong>190 반동탁 연합 · 황건적</strong>: <strong>잔당 투항</strong> 다음
+                  이벤트 시 전 성지 병력 +20
+                </li>
+                <li>
+                  • <strong>195 군웅할거 · 원술</strong>: <strong>[옥새]</strong> 방어 +10% · 매 턴
+                  본진 +12 (계승)
+                </li>
+                <li>
+                  • <strong>228 삼국 명장전 · 맹획</strong>: <strong>[대화계]</strong> 모든 화공
+                  100% 대화재 확정
+                </li>
+              </ul>
+            </div>
           </section>
 
           <section>

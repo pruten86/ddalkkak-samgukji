@@ -1,9 +1,10 @@
-import { FACTIONS } from '../game/data';
+import { FACTIONS, getScenarioFactionLabel } from '../game/data';
 import type { PortraitEmotion } from '../game/portraits';
-import type { AmbushFactionId, PlayableFactionId } from '../game/types';
+import type { AmbushFactionId, FactionId, PlayableFactionId, ScenarioId } from '../game/types';
 import { LordPortrait } from './LordPortrait';
 
 interface LordStatusBarProps {
+  scenarioId?: ScenarioId;
   playerFaction: PlayableFactionId;
   lordEmotion: PortraitEmotion;
   lordLine: string;
@@ -17,9 +18,13 @@ interface LordStatusBarProps {
   remainingFireUses?: number;
   fireDamageRangeText?: string;
   freeTransportUsedThisTurn?: boolean;
+  imperialSealHolder?: FactionId | null;
+  redHareHalberdHolder?: FactionId | null;
+  guaranteedGreatFireFaction?: FactionId | null;
 }
 
 export function LordStatusBar({
+  scenarioId = 'three_kingdoms',
   playerFaction,
   lordEmotion,
   lordLine,
@@ -33,11 +38,24 @@ export function LordStatusBar({
   remainingFireUses = 0,
   fireDamageRangeText = '20~30%',
   freeTransportUsedThisTurn = false,
+  imperialSealHolder = null,
+  redHareHalberdHolder = null,
+  guaranteedGreatFireFaction = null,
 }: LordStatusBarProps) {
   const factionInfo = FACTIONS[playerFaction];
+  const factionDisplayLabel =
+    scenarioId === 'warlords_195' && playerFaction === 'wei'
+      ? getScenarioFactionLabel(playerFaction, scenarioId)
+      : factionInfo.shortName === factionInfo.ruler
+        ? factionInfo.name
+        : `${factionInfo.shortName} · ${factionInfo.ruler}`;
   const ambushInfo = FACTIONS[ambushFaction];
   const isFireSpecialist = playerFaction === 'wu' || playerFaction === 'luxun';
   const isZhugeLiang = playerFaction === 'zhugeliang';
+  const isSunJian = playerFaction === 'sunjian';
+  const playerHoldsSeal = imperialSealHolder === playerFaction;
+  const playerHoldsRedHare = redHareHalberdHolder === playerFaction;
+  const playerHasGreatFire = guaranteedGreatFireFaction === playerFaction;
   const fireCompleted = remainingFireUses <= 0;
   const fireBadgeLabel = fireCompleted
     ? '🔥 화공 완료'
@@ -55,6 +73,7 @@ export function LordStatusBar({
           <div className="shrink-0">
             <LordPortrait
               faction={playerFaction}
+              scenarioId={scenarioId}
               emotion={lordEmotion}
               size="sm"
             />
@@ -64,12 +83,11 @@ export function LordStatusBar({
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-tight">
               <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
                 <span
+                  data-testid="lord-status-faction-name"
                   className="font-display font-bold whitespace-nowrap"
                   style={{ color: factionInfo.color }}
                 >
-                  {factionInfo.shortName === factionInfo.ruler
-                    ? factionInfo.name
-                    : `${factionInfo.shortName} · ${factionInfo.ruler}`}
+                  {factionDisplayLabel}
                 </span>
                 <span aria-hidden="true" className="text-[#a59274]">
                   ·
@@ -101,7 +119,46 @@ export function LordStatusBar({
                       : 'border-[#1e7a53]/60 bg-[#e6f4ec] text-[#14553a]'
                   }`}
                 >
-                  {freeTransportUsedThisTurn ? '🪵 목우 완료' : '🪵 수송 0 AP'}
+                  {freeTransportUsedThisTurn ? '🚩 북벌 완료' : '🚩 수송 0 AP'}
+                </span>
+              )}
+
+              {isSunJian && (
+                <span
+                  data-testid="hud-sunjian-trait"
+                  className="inline-flex items-center rounded border border-[#c84b31]/55 bg-[#fbe8e3] px-2 py-0.5 text-[11px] font-bold text-[#8b301d] break-keep sm:text-xs"
+                >
+                  공격 +15% (중립 성지 +25%) · 최소 잔류 1명
+                </span>
+              )}
+
+              {playerHoldsSeal && (
+                <span
+                  data-testid="hud-imperial-seal"
+                  title="방어 +10% · 매 턴 본진 +12"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-[#c5941d] bg-[#fbf0cc] px-2 py-0.5 text-[11px] font-extrabold text-[#6e4c05] shadow-[0_1px_2px_rgba(184,134,11,0.18)] whitespace-nowrap sm:text-xs"
+                >
+                  👑 [옥새] 방어 +10% · 본진 +12
+                </span>
+              )}
+
+              {playerHoldsRedHare && (
+                <span
+                  data-testid="hud-red-hare-halberd"
+                  title="공격 +15%"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-[#b8291d] bg-gradient-to-r from-[#fae2dc] to-[#fbf0cc] px-2 py-0.5 text-[11px] font-extrabold text-[#7d1810] shadow-[0_1px_2px_rgba(158,42,34,0.18)] whitespace-nowrap sm:text-xs"
+                >
+                  🐎 [적토·화극] 공격 +15%
+                </span>
+              )}
+
+              {playerHasGreatFire && (
+                <span
+                  data-testid="hud-great-fire-mastery"
+                  title="화공 100% 대화재"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-[#d9480f] bg-gradient-to-r from-[#fde8d8] to-[#fef3c7] px-2 py-0.5 text-[11px] font-extrabold text-[#9a230b] shadow-[0_1px_2px_rgba(217,72,15,0.18)] whitespace-nowrap sm:text-xs"
+                >
+                  🔥 [대화계] 화공 100% 대화재
                 </span>
               )}
 

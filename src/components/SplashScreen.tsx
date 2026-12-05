@@ -48,16 +48,16 @@ const SPLASH_ARTWORK_LAYOUT = {
     src: '/title-pc.png',
     aspectRatio: '2752 / 1536',
     stageWidthExpr: 'min(100vw, calc(100dvh * 2752 / 1536))',
-    citadelLeftPct: 51.6,
-    citadelTopPct: 56.2,
+    citadelLeftPct: 51.2,
+    citadelTopPct: 55.6,
     rippleWidthPct: 19,
   },
   mobile: {
     src: '/title-mobile.png',
     aspectRatio: '1536 / 2752',
     stageWidthExpr: 'min(100vw, calc(100dvh * 1536 / 2752))',
-    citadelLeftPct: 51.4,
-    citadelTopPct: 61.4,
+    citadelLeftPct: 52.8,
+    citadelTopPct: 53.0,
     rippleWidthPct: 34,
   },
 } as const;
@@ -160,7 +160,7 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
               className={`relative h-full w-full ${
                 isPc
                   ? 'origin-[0%_35%] scale-[1.075]'
-                  : 'origin-[0%_45%] scale-[1.075]'
+                  : 'origin-[0%_55%] scale-[1.12]'
               }`}
             >
               <img
@@ -260,7 +260,7 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
               <div
                 aria-hidden="true"
                 data-testid="splash-mobile-glow"
-                className="animate-splash-mobile-glow pointer-events-none absolute left-1/2 bottom-[3.6%] h-[7.5%] w-[64%] -translate-x-1/2 rounded-full"
+                className="animate-splash-mobile-glow pointer-events-none absolute left-1/2 bottom-[5.0%] h-[7.5%] w-[64%] -translate-x-1/2 rounded-full"
                 style={{
                   background:
                     'radial-gradient(ellipse at center, rgba(255, 224, 125, 0.55) 0%, rgba(235, 174, 52, 0.16) 58%, rgba(235, 174, 52, 0) 100%)',

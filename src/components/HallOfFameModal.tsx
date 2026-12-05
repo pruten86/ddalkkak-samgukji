@@ -7,6 +7,7 @@ import type { PlayableFactionId, ScenarioId } from '../game/types';
 import {
   fetchHallOfFame,
   formatHallOfFameDateTime,
+  getHallOfFameFactionLabel,
   isSupabaseConfigured,
   sortHallOfFameEntries,
   subscribeHallOfFameInserts,
@@ -36,47 +37,47 @@ function getFactionFilterTabs(scenarioFilter: ScenarioFilterTab): Array<{
   if (scenarioFilter === 'three_kingdoms') {
     return [
       { id: 'all', label: '전체 세력' },
-      { id: 'wei', label: '위(조조)' },
-      { id: 'shu', label: '촉(유비)' },
-      { id: 'wu', label: '오(손권)' },
+      { id: 'wei', label: getHallOfFameFactionLabel('wei', 'three_kingdoms') },
+      { id: 'shu', label: getHallOfFameFactionLabel('shu', 'three_kingdoms') },
+      { id: 'wu', label: getHallOfFameFactionLabel('wu', 'three_kingdoms') },
     ];
   }
   if (scenarioFilter === 'anti_dongzhuo') {
     return [
       { id: 'all', label: '전체 세력' },
-      { id: 'dongzhuo', label: '동탁' },
-      { id: 'yuanshao', label: '원소' },
-      { id: 'sunjian', label: '손견' },
+      { id: 'dongzhuo', label: getHallOfFameFactionLabel('dongzhuo', 'anti_dongzhuo') },
+      { id: 'yuanshao', label: getHallOfFameFactionLabel('yuanshao', 'anti_dongzhuo') },
+      { id: 'sunjian', label: getHallOfFameFactionLabel('sunjian', 'anti_dongzhuo') },
     ];
   }
   if (scenarioFilter === 'warlords_195') {
     return [
       { id: 'all', label: '전체 세력' },
-      { id: 'yuanshao', label: '원소' },
-      { id: 'wei', label: '위(조조)' },
-      { id: 'sunce', label: '손책' },
+      { id: 'yuanshao', label: getHallOfFameFactionLabel('yuanshao', 'warlords_195') },
+      { id: 'wei', label: getHallOfFameFactionLabel('wei', 'warlords_195') },
+      { id: 'sunce', label: getHallOfFameFactionLabel('sunce', 'warlords_195') },
     ];
   }
   if (scenarioFilter === 'late_three_kingdoms') {
     return [
       { id: 'all', label: '전체 세력' },
-      { id: 'zhugeliang', label: '촉(제갈량)' },
-      { id: 'simayi', label: '위(사마의)' },
-      { id: 'luxun', label: '오(육손)' },
+      { id: 'zhugeliang', label: getHallOfFameFactionLabel('zhugeliang', 'late_three_kingdoms') },
+      { id: 'simayi', label: getHallOfFameFactionLabel('simayi', 'late_three_kingdoms') },
+      { id: 'luxun', label: getHallOfFameFactionLabel('luxun', 'late_three_kingdoms') },
     ];
   }
   return [
     { id: 'all', label: '전체 세력' },
-    { id: 'wei', label: '위' },
-    { id: 'shu', label: '촉' },
-    { id: 'wu', label: '오' },
-    { id: 'dongzhuo', label: '동탁' },
-    { id: 'yuanshao', label: '원소' },
-    { id: 'sunjian', label: '손견' },
-    { id: 'sunce', label: '손책' },
-    { id: 'zhugeliang', label: '제갈량' },
-    { id: 'simayi', label: '사마의' },
-    { id: 'luxun', label: '육손' },
+    { id: 'wei', label: getHallOfFameFactionLabel('wei', 'three_kingdoms') },
+    { id: 'shu', label: getHallOfFameFactionLabel('shu', 'three_kingdoms') },
+    { id: 'wu', label: getHallOfFameFactionLabel('wu', 'three_kingdoms') },
+    { id: 'dongzhuo', label: getHallOfFameFactionLabel('dongzhuo', 'anti_dongzhuo') },
+    { id: 'yuanshao', label: getHallOfFameFactionLabel('yuanshao', 'anti_dongzhuo') },
+    { id: 'sunjian', label: getHallOfFameFactionLabel('sunjian', 'anti_dongzhuo') },
+    { id: 'sunce', label: getHallOfFameFactionLabel('sunce', 'warlords_195') },
+    { id: 'zhugeliang', label: getHallOfFameFactionLabel('zhugeliang', 'late_three_kingdoms') },
+    { id: 'simayi', label: getHallOfFameFactionLabel('simayi', 'late_three_kingdoms') },
+    { id: 'luxun', label: getHallOfFameFactionLabel('luxun', 'late_three_kingdoms') },
   ];
 }
 
@@ -395,6 +396,7 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                   const topTier = getTopRankTier(pos);
                   const rankStyle = VICTORY_RANK_STYLES[entry.rank] ?? VICTORY_RANK_STYLES.C;
                   const factionInfo = FACTIONS[entry.faction] ?? FACTIONS.shu;
+                  const factionLabel = getHallOfFameFactionLabel(entry.faction, entry.scenario_id);
                   const scenarioInfo = getScenarioConfig(entry.scenario_id);
                   const ambushInfo = FACTIONS[scenarioInfo.ambushFaction];
                   const formattedDate = formatHallOfFameDateTime(entry.created_at);
@@ -469,13 +471,20 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                               {scenarioInfo.filterLabel}
                             </span>
                           )}
-                          <span className="inline-flex items-center gap-1 font-medium whitespace-nowrap">
+                          <span
+                            data-testid={`hof-mobile-faction-${pos}`}
+                            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-bold leading-none whitespace-nowrap"
+                            style={{
+                              backgroundColor: factionInfo.softBg,
+                              color: factionInfo.darkColor,
+                            }}
+                          >
                             <span
-                              className="inline-block h-2 w-2 rounded-[2px]"
+                              className="inline-block h-2 w-2 shrink-0 rounded-[2px]"
                               style={{ backgroundColor: factionInfo.color }}
                               aria-hidden="true"
                             />
-                            {factionInfo.shortName}
+                            {factionLabel}
                           </span>
                           <span aria-hidden="true" className="text-[#b6a68d]">
                             ·
@@ -539,6 +548,7 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                       const topTier = getTopRankTier(pos);
                       const rankStyle = VICTORY_RANK_STYLES[entry.rank] ?? VICTORY_RANK_STYLES.C;
                       const factionInfo = FACTIONS[entry.faction] ?? FACTIONS.shu;
+                      const factionLabel = getHallOfFameFactionLabel(entry.faction, entry.scenario_id);
                       const scenarioInfo = getScenarioConfig(entry.scenario_id);
                       const ambushInfo = FACTIONS[scenarioInfo.ambushFaction];
                       const formattedDate = formatHallOfFameDateTime(entry.created_at);
@@ -570,7 +580,7 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                               </span>
                             )}
                           </td>
-                          <td className="py-2.5 px-2 max-w-[210px] align-middle">
+                          <td className="py-2.5 px-2 max-w-[190px] align-middle">
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5 min-w-0">
                                 {topTier && (
@@ -609,13 +619,20 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                             </div>
                           </td>
                           <td className="py-2.5 px-2 align-middle whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-[#3b3227]">
+                            <span
+                              data-testid={`hof-faction-${pos}`}
+                              className="inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-xs font-bold leading-tight whitespace-nowrap"
+                              style={{
+                                backgroundColor: factionInfo.softBg,
+                                color: factionInfo.darkColor,
+                              }}
+                            >
                               <span
-                                className="inline-block h-2.5 w-2.5 rounded-[2px]"
+                                className="inline-block h-2.5 w-2.5 shrink-0 rounded-[2px]"
                                 style={{ backgroundColor: factionInfo.color }}
                                 aria-hidden="true"
                               />
-                              {factionInfo.shortName}
+                              {factionLabel}
                             </span>
                           </td>
                           <td className="py-2.5 px-2 text-center align-middle whitespace-nowrap">

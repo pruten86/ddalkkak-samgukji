@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ALL_CITY_IDS, FACTIONS } from '../game/data';
+import { ALL_CITY_IDS, FACTIONS, getScenarioFactionShortLabel } from '../game/data';
 import { getCombatForecast, getTransportApCost } from '../game/engine';
 import { getScenarioConfig } from '../game/scenarios';
 import type {
@@ -7,6 +7,7 @@ import type {
   CityId,
   CityState,
   CommandMode,
+  FactionId,
   ForecastLevel,
   MarchArrowEffect,
   MarchRatio,
@@ -21,6 +22,8 @@ interface StrategyMapProps {
   ap: number;
   freeTransportUsedThisTurn: boolean;
   firedCitiesThisTurn: CityId[];
+  imperialSealHolder?: FactionId | null;
+  redHareHalberdHolder?: FactionId | null;
   selectedCityId: CityId | null;
   commandMode: CommandMode;
   marchRatio: MarchRatio;
@@ -128,6 +131,8 @@ export function StrategyMap({
   ap,
   freeTransportUsedThisTurn,
   firedCitiesThisTurn,
+  imperialSealHolder = null,
+  redHareHalberdHolder = null,
   selectedCityId,
   commandMode,
   marchRatio,
@@ -193,6 +198,8 @@ export function StrategyMap({
               playerFaction,
               firedCitiesThisTurn,
               scenarioId,
+              imperialSealHolder,
+              redHareHalberdHolder,
             }),
             fireBonus: playerFaction === 'luxun' && firedCitiesThisTurn.includes(adjId),
           });
@@ -212,6 +219,8 @@ export function StrategyMap({
     freeTransportUsedThisTurn,
     firedCitiesThisTurn,
     scenarioId,
+    imperialSealHolder,
+    redHareHalberdHolder,
   ]);
 
   return (
@@ -560,15 +569,16 @@ export function StrategyMap({
                   : 40;
             const badgeH = isMobile ? 22 : 18;
             const badgeFontSize = isMobile ? 13 : 10.5;
-            const isIlingMarked =
+            const isFireBonusMarked =
               playerFaction === 'luxun' &&
               city.owner !== playerFaction &&
               firedCitiesThisTurn.includes(id);
 
-            const ariaLabel = `${city.name} (${faction.shortName}, 병력 ${city.troops}${
+            const ownerShortLabel = getScenarioFactionShortLabel(city.owner, scenarioId);
+            const ariaLabel = `${city.name} (${ownerShortLabel}, 병력 ${city.troops}${
               isImperial ? (isMultiCapital ? ', 수도' : ', 황성') : ''
             }${targetMeta?.forecast ? `, 예상 ${targetMeta.forecast}` : ''}${
-              targetMeta?.fireBonus ? ', 이릉 +20%' : ''
+              targetMeta?.fireBonus ? ', 화계 +20%' : ''
             }${targetMeta?.isFreeTransport ? ', 무료 수송 0AP' : ''})`;
 
             return (
@@ -611,7 +621,7 @@ export function StrategyMap({
                   />
                 )}
 
-                {isIlingMarked && !targetMeta && (
+                {isFireBonusMarked && !targetMeta && (
                   <circle
                     cx="0"
                     cy="0"

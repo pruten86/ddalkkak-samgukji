@@ -1,5 +1,6 @@
 import {
   ALL_CITY_IDS,
+  ALL_PLAYABLE_FACTIONS,
   BASE_FIRE_LOSS_RATE,
   BASE_MAX_FIRE_USES,
   BASE_RECRUIT_TROOPS,
@@ -10,6 +11,8 @@ import {
   FIRE_NORMAL_LOSS_RATE,
   FIRE_NORMAL_MINOR_THRESHOLD,
   FIRE_WIND_GREAT_THRESHOLD,
+  IMPERIAL_SEAL_DEFENSE_BONUS,
+  IMPERIAL_SEAL_TURN_MAIN_CITY_BONUS,
   INITIAL_CITIES,
   LUOYANG_DEFENSE_BONUS,
   LUOYANG_TURN_BONUS,
@@ -21,14 +24,22 @@ import {
   MAX_AP,
   MENGHUO_FIRE_VULNERABILITY_MULT,
   MIN_GARRISON_TROOPS,
+  NEUTRAL_PIONEER_BONUS,
   NEUTRAL_REPLENISH_TROOPS,
   NEUTRAL_TROOP_CAP,
+  RED_HARE_HALBERD_ATTACK_BONUS,
   SIMAYI_WIN_LOSS_REDUCTION,
   SOUTHEAST_WIND_FIRE_BONUS,
   SOUTHEAST_WIND_MAX_FIRE_USES,
   SUNJIAN_MIN_GARRISON_TROOPS,
+  SUNJIAN_NEUTRAL_ATTACK_BONUS,
   YUANSHAO_TURN_CITY_BONUS,
-  YUANSHU_TURN_CAPITAL_BONUS,
+  YUANSHU_AI_RECRUIT_TROOP_CAP,
+  YUANSHU_NEUTRAL_SPAWN_TROOPS,
+  YUANSHU_PRIORITY_CITIES,
+  YELLOW_TURBAN_SURRENDER_TROOP_BONUS,
+  getScenarioFactionLabel,
+  getScenarioFactionShortLabel,
   getStartingCityForFaction,
 } from './data';
 import { DEFAULT_SCENARIO_ID, getScenarioConfig } from './scenarios';
@@ -60,13 +71,16 @@ export function createInitialCities(
 
   for (const def of INITIAL_CITIES) {
     const override = scenario.startingCities[def.id];
+    const neutralOverride = scenario.neutralTroopOverrides?.[def.id];
     cities[def.id] = {
       id: def.id,
       name: def.name,
       x: def.x,
       y: def.y,
       owner: override ? override.owner : 'neutral',
-      troops: override ? override.troops : (def.neutralTroops ?? def.initialTroops),
+      troops: override
+        ? override.troops
+        : (neutralOverride ?? def.neutralTroops ?? def.initialTroops),
       adjacent: [...def.adjacent],
       isImperial: scenario.capitalCityIds.includes(def.id),
     };
@@ -102,7 +116,7 @@ export function createInitialGameState(
   const startCity = ownedStartCities.includes(preferredStart)
     ? preferredStart
     : (ownedStartCities[0] ?? preferredStart);
-  const factionInfo = FACTIONS[validPlayerFaction];
+  const playerFactionLabel = getScenarioFactionLabel(validPlayerFaction, scenario.id);
 
   return {
     scenarioId: scenario.id,
@@ -126,6 +140,11 @@ export function createInitialGameState(
     lubuSpawned: false,
     lubuDefeated: false,
     lubuTargetFaction: null,
+    imperialSealHolder: null,
+    redHareHalberdHolder: null,
+    guaranteedGreatFireFaction: null,
+    yellowTurbanDefeatedBy: null,
+    pendingYellowTurbanSurrender: false,
     isAiTurn: false,
     activeAiFaction: null,
     pendingEvent: null,
@@ -133,7 +152,7 @@ export function createInitialGameState(
       {
         id: 'init-1',
         turn: 1,
-        text: `[${scenario.name}] ${factionInfo.name} 세력으로 천하통일의 대업을 시작했습니다.`,
+        text: `[${scenario.name}] ${playerFactionLabel} 세력으로 천하통일의 대업을 시작했습니다.`,
         faction: validPlayerFaction,
         highlight: 'normal',
       },
@@ -151,6 +170,8 @@ export interface CombatContextOptions {
   playerFaction?: PlayableFactionId;
   firedCitiesThisTurn?: readonly CityId[];
   scenarioId?: ScenarioId;
+  imperialSealHolder?: FactionId | null;
+  redHareHalberdHolder?: FactionId | null;
 }
 
 export function getRecruitAmount(faction: FactionId): number {
@@ -159,24 +180,41 @@ export function getRecruitAmount(faction: FactionId): number {
 
 export function getAttackMultiplier(
   faction: FactionId,
-  options?: { targetFiredThisTurn?: boolean }
-): number {
-  const base = FACTIONS[faction].attackMult;
-  if (faction === 'luxun' && options?.targetFiredThisTurn) {
-    return Number((base + LUXUN_FIRED_CITY_ATTACK_BONUS).toFixed(4));
+  options?: {
+    targetFiredThisTurn?: boolean;
+    targetOwner?: FactionId;
+    hasRedHareHalberd?: boolean;
   }
-  return base;
+): number {
+  let mult = FACTIONS[faction].attackMult;
+  if (faction === 'luxun' && options?.targetFiredThisTurn) {
+    mult += LUXUN_FIRED_CITY_ATTACK_BONUS;
+  }
+  if (faction === 'sunjian' && options?.targetOwner === 'neutral') {
+    mult += SUNJIAN_NEUTRAL_ATTACK_BONUS;
+  }
+  if (options?.hasRedHareHalberd) {
+    mult += RED_HARE_HALBERD_ATTACK_BONUS;
+  }
+  return Number(mult.toFixed(4));
 }
 
 export function getDefenseMultiplier(
   faction: FactionId,
   isImperial: boolean,
   isAiControlled = false,
-  capitalDefenseBonus = LUOYANG_DEFENSE_BONUS
+  capitalDefenseBonus = LUOYANG_DEFENSE_BONUS,
+  hasImperialSeal = false
 ): number {
   const aiBonus = faction === 'luxun' && isAiControlled ? LUXUN_AI_DEFENSE_BONUS : 0;
+  const sealBonus = hasImperialSeal ? IMPERIAL_SEAL_DEFENSE_BONUS : 0;
   return Number(
-    (FACTIONS[faction].defenseMult + (isImperial ? capitalDefenseBonus : 0) + aiBonus).toFixed(4)
+    (
+      FACTIONS[faction].defenseMult +
+      (isImperial ? capitalDefenseBonus : 0) +
+      aiBonus +
+      sealBonus
+    ).toFixed(4)
   );
 }
 
@@ -186,7 +224,7 @@ export function getMinGarrisonTroops(faction?: FactionId): number {
 
 /**
  * Returns the AP cost of transporting troops to an adjacent allied city.
- * Zhuge Liang's [목우] passive makes the first allied transport each turn cost 0 AP.
+ * Zhuge Liang's [북벌] passive makes the first allied transport each turn cost 0 AP.
  */
 export function getTransportApCost(
   faction: FactionId,
@@ -245,12 +283,14 @@ export function getFireLossRate(faction: FactionId, fireBonusRate = 0): number {
 
 /**
  * Returns the min/max damage range for fire attacks on the current turn.
- * - Lu Xun [이릉]: normal turn 35% ~ 50% (normal 35%, great 50%); Southeast Wind 45% ~ 60%
+ * - [대화계] mastery: guaranteed 100% great fire (Lu Xun 50%/60%, others 45%/55%)
+ * - Lu Xun [화계]: normal turn 35% ~ 50% (normal 35%, great 50%); Southeast Wind 45% ~ 60%
  * - Standard factions: normal turn 20% ~ 30% (minor 20%, normal 30%); Southeast Wind 40% ~ 55%
  */
 export function getFireDamageRange(
   fireBonusRate = 0,
-  attackerFaction?: FactionId
+  attackerFaction?: FactionId,
+  hasGreatFireMastery = false
 ): {
   minRate: number;
   maxRate: number;
@@ -258,6 +298,18 @@ export function getFireDamageRange(
   maxPct: number;
 } {
   const bonus = Math.max(0, fireBonusRate);
+  if (hasGreatFireMastery) {
+    const baseGreat =
+      attackerFaction === 'luxun' ? LUXUN_FIRE_GREAT_LOSS_RATE : FIRE_GREAT_LOSS_RATE;
+    const guaranteedRate = Math.min(0.8, Number((baseGreat + bonus).toFixed(2)));
+    const pct = Math.round(guaranteedRate * 100);
+    return {
+      minRate: guaranteedRate,
+      maxRate: guaranteedRate,
+      minPct: pct,
+      maxPct: pct,
+    };
+  }
   if (attackerFaction === 'luxun') {
     const minRate = Math.min(0.8, Number((LUXUN_FIRE_NORMAL_LOSS_RATE + bonus).toFixed(2)));
     const maxRate = Math.min(0.8, Number((LUXUN_FIRE_GREAT_LOSS_RATE + bonus).toFixed(2)));
@@ -288,7 +340,8 @@ export function getFireDamageRange(
 
 /**
  * Rolls a fire attack outcome:
- * - Lu Xun [이릉]: no minor; normal (70% -> 35%, wind 45%), great (30% -> 50%, wind 60%)
+ * - [대화계] mastery: ignores RNG and always triggers 'great' (Lu Xun 50%/60%, others 45%/55%)
+ * - Lu Xun [화계]: no minor; normal (70% -> 35%, wind 45%), great (30% -> 50%, wind 60%)
  * - Standard factions:
  *   * Normal turn: minor (30% -> 20%), normal (70% -> 30%), great (0% — excluded)
  *   * Southeast Wind (fireBonusRate > 0): minor (0% — excluded), normal (70% -> 40%), great (30% -> 55%)
@@ -296,12 +349,22 @@ export function getFireDamageRange(
 export function rollFireOutcome(
   fireBonusRate = 0,
   rng: RngFn = Math.random,
-  attackerFaction?: FactionId
+  attackerFaction?: FactionId,
+  hasGreatFireMastery = false
 ): {
   grade: FireResultGrade;
   lossRate: number;
 } {
   const bonus = Math.max(0, fireBonusRate);
+  if (hasGreatFireMastery) {
+    const baseGreat =
+      attackerFaction === 'luxun' ? LUXUN_FIRE_GREAT_LOSS_RATE : FIRE_GREAT_LOSS_RATE;
+    return {
+      grade: 'great',
+      lossRate: Math.min(0.8, Number((baseGreat + bonus).toFixed(2))),
+    };
+  }
+
   const roll = rng();
 
   if (attackerFaction === 'luxun') {
@@ -369,11 +432,29 @@ export function getExpectedPowerRatio(
     ? scenario.capitalCityIds.includes(defenderCity.id)
     : defenderCity.isImperial;
   const capitalDefenseBonus = scenario ? scenario.capitalDefenseBonus : LUOYANG_DEFENSE_BONUS;
-  const expectedAtk = sendTroops * getAttackMultiplier(attackerFaction, { targetFiredThisTurn });
+  const hasImperialSeal = Boolean(
+    options?.imperialSealHolder && defenderCity.owner === options.imperialSealHolder
+  );
+  const hasRedHareHalberd = Boolean(
+    options?.redHareHalberdHolder && attackerFaction === options.redHareHalberdHolder
+  );
+  const expectedAtk =
+    sendTroops *
+    getAttackMultiplier(attackerFaction, {
+      targetFiredThisTurn,
+      targetOwner: defenderCity.owner,
+      hasRedHareHalberd,
+    });
   const expectedDef = Math.max(
     1,
     defenderCity.troops *
-      getDefenseMultiplier(defenderCity.owner, isCapital, isDefenderAi, capitalDefenseBonus)
+      getDefenseMultiplier(
+        defenderCity.owner,
+        isCapital,
+        isDefenderAi,
+        capitalDefenseBonus,
+        hasImperialSeal
+      )
   );
   return expectedAtk / expectedDef;
 }
@@ -409,11 +490,29 @@ export function resolveCombat(
     ? scenario.capitalCityIds.includes(defenderCity.id)
     : defenderCity.isImperial;
   const capitalDefenseBonus = scenario ? scenario.capitalDefenseBonus : LUOYANG_DEFENSE_BONUS;
+  const hasImperialSeal = Boolean(
+    options?.imperialSealHolder && defenderCity.owner === options.imperialSealHolder
+  );
+  const hasRedHareHalberd = Boolean(
+    options?.redHareHalberdHolder && attackerFaction === options.redHareHalberdHolder
+  );
   const attackPower =
-    sendTroops * getAttackMultiplier(attackerFaction, { targetFiredThisTurn }) * randomFactor;
+    sendTroops *
+    getAttackMultiplier(attackerFaction, {
+      targetFiredThisTurn,
+      targetOwner: defenderCity.owner,
+      hasRedHareHalberd,
+    }) *
+    randomFactor;
   const defensePower =
     defenderCity.troops *
-    getDefenseMultiplier(defenderCity.owner, isCapital, isDefenderAi, capitalDefenseBonus);
+    getDefenseMultiplier(
+      defenderCity.owner,
+      isCapital,
+      isDefenderAi,
+      capitalDefenseBonus,
+      hasImperialSeal
+    );
 
   const attackerWon = attackPower > defensePower;
   let remainingTroops: number;
@@ -502,11 +601,17 @@ export function executeMarchOrTransport(
 
   if (battle.attackerWon) {
     const plunderBonus = source.owner === 'dongzhuo' ? DONGZHUO_PLUNDER_TROOPS : 0;
+    const isPlayableMajorLord = ALL_PLAYABLE_FACTIONS.includes(source.owner as PlayableFactionId);
+    const pioneerBonus =
+      target.owner === 'neutral' && isPlayableMajorLord ? NEUTRAL_PIONEER_BONUS : 0;
     if (plunderBonus > 0) {
       battle.plunderBonus = plunderBonus;
     }
+    if (pioneerBonus > 0) {
+      battle.pioneerBonus = pioneerBonus;
+    }
     next[toId].owner = source.owner;
-    next[toId].troops = battle.remainingTroops + plunderBonus;
+    next[toId].troops = battle.remainingTroops + plunderBonus + pioneerBonus;
   } else {
     next[toId].troops = battle.remainingTroops;
   }
@@ -524,7 +629,8 @@ export function executeFireAttack(
   fromId: CityId,
   toId: CityId,
   fireBonusRate = 0,
-  rng: RngFn = Math.random
+  rng: RngFn = Math.random,
+  guaranteedGreatFireFaction: FactionId | null = null
 ): {
   cities: Record<CityId, CityState>;
   troopsLost: number;
@@ -539,7 +645,15 @@ export function executeFireAttack(
   if (source.owner === target.owner) return null;
 
   const next = cloneCities(cities);
-  const { grade, lossRate: baseLossRate } = rollFireOutcome(fireBonusRate, rng, source.owner);
+  const hasGreatFireMastery = Boolean(
+    guaranteedGreatFireFaction && source.owner === guaranteedGreatFireFaction
+  );
+  const { grade, lossRate: baseLossRate } = rollFireOutcome(
+    fireBonusRate,
+    rng,
+    source.owner,
+    hasGreatFireMastery
+  );
   const vineArmorAmplified = target.owner === 'menghuo';
   const lossRate = vineArmorAmplified
     ? Math.min(0.8, Number((baseLossRate * MENGHUO_FIRE_VULNERABILITY_MULT).toFixed(4)))
@@ -598,12 +712,15 @@ export function getOwnedCities(cities: Record<CityId, CityState>, faction: Facti
 
 export function applyEndOfRoundGrowth(
   cities: Record<CityId, CityState>,
-  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID,
+  imperialSealHolder: FactionId | null = null
 ): {
   cities: Record<CityId, CityState>;
   luoyangBonusRecipient: FactionId | null;
   capitalBonusCities: Array<{ cityId: CityId; owner: FactionId; amount: number }>;
   yuanshaoBonusCities: CityId[];
+  imperialSealBonusCityId: CityId | null;
+  imperialSealBonusHolder: FactionId | null;
   yuanshuBonusCityId: CityId | null;
 } {
   const scenario = getScenarioConfig(scenarioId);
@@ -611,7 +728,7 @@ export function applyEndOfRoundGrowth(
   let luoyangBonusRecipient: FactionId | null = null;
   const capitalBonusCities: Array<{ cityId: CityId; owner: FactionId; amount: number }> = [];
   const yuanshaoBonusCities: CityId[] = [];
-  let yuanshuBestCity: CityState | null = null;
+  let sealBestCity: CityState | null = null;
 
   for (const id of ALL_CITY_IDS) {
     const city = next[id];
@@ -635,17 +752,19 @@ export function applyEndOfRoundGrowth(
       city.troops += YUANSHAO_TURN_CITY_BONUS;
       yuanshaoBonusCities.push(city.id);
     }
-    if (city.owner === 'yuanshu') {
-      if (!yuanshuBestCity || city.troops > yuanshuBestCity.troops) {
-        yuanshuBestCity = city;
+    if (imperialSealHolder && city.owner === imperialSealHolder) {
+      if (!sealBestCity || city.troops > sealBestCity.troops) {
+        sealBestCity = city;
       }
     }
   }
 
-  let yuanshuBonusCityId: CityId | null = null;
-  if (yuanshuBestCity) {
-    yuanshuBestCity.troops += YUANSHU_TURN_CAPITAL_BONUS;
-    yuanshuBonusCityId = yuanshuBestCity.id;
+  let imperialSealBonusCityId: CityId | null = null;
+  let imperialSealBonusHolder: FactionId | null = null;
+  if (sealBestCity && imperialSealHolder) {
+    sealBestCity.troops += IMPERIAL_SEAL_TURN_MAIN_CITY_BONUS;
+    imperialSealBonusCityId = sealBestCity.id;
+    imperialSealBonusHolder = imperialSealHolder;
   }
 
   return {
@@ -653,8 +772,206 @@ export function applyEndOfRoundGrowth(
     luoyangBonusRecipient,
     capitalBonusCities,
     yuanshaoBonusCities,
-    yuanshuBonusCityId,
+    imperialSealBonusCityId,
+    imperialSealBonusHolder,
+    yuanshuBonusCityId: imperialSealHolder === 'yuanshu' ? imperialSealBonusCityId : null,
   };
+}
+
+export function resolveImperialSealInheritance(
+  currentSealHolder: FactionId | null,
+  attackerFaction: FactionId,
+  defenderFaction: FactionId,
+  citiesAfterBattle: Record<CityId, CityState>
+): {
+  nextSealHolder: FactionId | null;
+  transferred: boolean;
+  previousHolder: FactionId | null;
+} {
+  if (!currentSealHolder) {
+    return { nextSealHolder: null, transferred: false, previousHolder: null };
+  }
+  if (defenderFaction !== currentSealHolder || attackerFaction === currentSealHolder) {
+    return { nextSealHolder: currentSealHolder, transferred: false, previousHolder: null };
+  }
+  if (countTerritories(citiesAfterBattle)[currentSealHolder] === 0) {
+    return {
+      nextSealHolder: attackerFaction,
+      transferred: true,
+      previousHolder: currentSealHolder,
+    };
+  }
+  return { nextSealHolder: currentSealHolder, transferred: false, previousHolder: null };
+}
+
+export function createImperialSealModal(
+  previousHolder: FactionId,
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID
+): GameEventModalData {
+  const prevName = getScenarioFactionLabel(previousHolder, scenarioId);
+  const defPct = Math.round(IMPERIAL_SEAL_DEFENSE_BONUS * 100);
+  return {
+    type: 'imperial_seal',
+    title: '👑 전국옥쇄 탈취!',
+    subtitle: `${prevName} 토벌 · [옥새] 능력 영구 계승`,
+    description: `👑 전국옥쇄 탈취! [옥새] 방어 +${defPct}% · 매 턴 본진 병력 +${IMPERIAL_SEAL_TURN_MAIN_CITY_BONUS} 능력을 획득했습니다!`,
+    effectSummary: `[옥새] 영구 보유: 아군 모든 성지 방어력 +${defPct}% · 매 턴 본진(최다 병력 성지) 병력 +${IMPERIAL_SEAL_TURN_MAIN_CITY_BONUS} 자동 충원`,
+    accentColor: '#b8860b',
+  };
+}
+
+export function resolveYellowTurbanDefeat(
+  scenarioId: ScenarioId,
+  attackerFaction: FactionId,
+  defenderFaction: FactionId,
+  citiesAfterBattle: Record<CityId, CityState>,
+  alreadyDefeatedBy: FactionId | null
+): {
+  defeatedNow: boolean;
+  yellowTurbanDefeatedBy: FactionId | null;
+  pendingYellowTurbanSurrender: boolean;
+} {
+  if (scenarioId !== 'anti_dongzhuo') {
+    return {
+      defeatedNow: false,
+      yellowTurbanDefeatedBy: alreadyDefeatedBy,
+      pendingYellowTurbanSurrender: false,
+    };
+  }
+  if (alreadyDefeatedBy !== null || defenderFaction !== 'yellow_turban') {
+    return {
+      defeatedNow: false,
+      yellowTurbanDefeatedBy: alreadyDefeatedBy,
+      pendingYellowTurbanSurrender: false,
+    };
+  }
+  const scenario = getScenarioConfig(scenarioId);
+  if (!scenario.majorFactions.includes(attackerFaction as PlayableFactionId)) {
+    return {
+      defeatedNow: false,
+      yellowTurbanDefeatedBy: alreadyDefeatedBy,
+      pendingYellowTurbanSurrender: false,
+    };
+  }
+  if (countTerritories(citiesAfterBattle).yellow_turban === 0) {
+    return {
+      defeatedNow: true,
+      yellowTurbanDefeatedBy: attackerFaction,
+      pendingYellowTurbanSurrender: true,
+    };
+  }
+  return {
+    defeatedNow: false,
+    yellowTurbanDefeatedBy: alreadyDefeatedBy,
+    pendingYellowTurbanSurrender: false,
+  };
+}
+
+export function formatYellowTurbanDefeatSurrenderLog(
+  conquerorFaction: FactionId,
+  playerFaction: PlayableFactionId
+): string {
+  if (conquerorFaction === playerFaction) {
+    return '🏆 황건적 토벌 완료! 다음 정기 이벤트 시 황건적 잔당이 투항하여 병력을 충원합니다.';
+  }
+  const ruler = FACTIONS[conquerorFaction].ruler;
+  return `🏆 ${ruler}이(가) 황건적을 토벌했습니다! 다음 정기 이벤트 시 황건적 잔당이 ${ruler}에게 투항합니다.`;
+}
+
+export function resolveRedHareHalberdInheritance(
+  currentHolder: FactionId | null,
+  attackerFaction: FactionId,
+  defenderFaction: FactionId,
+  citiesAfterBattle: Record<CityId, CityState>
+): {
+  nextHolder: FactionId | null;
+  transferred: boolean;
+  previousHolder: FactionId | null;
+} {
+  if (!currentHolder) {
+    return { nextHolder: null, transferred: false, previousHolder: null };
+  }
+  if (defenderFaction !== currentHolder || attackerFaction === currentHolder) {
+    return { nextHolder: currentHolder, transferred: false, previousHolder: null };
+  }
+  if (countTerritories(citiesAfterBattle)[currentHolder] === 0) {
+    return {
+      nextHolder: attackerFaction,
+      transferred: true,
+      previousHolder: currentHolder,
+    };
+  }
+  return { nextHolder: currentHolder, transferred: false, previousHolder: null };
+}
+
+export function createRedHareHalberdModal(
+  previousHolder: FactionId,
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID
+): GameEventModalData {
+  const prevName = getScenarioFactionLabel(previousHolder, scenarioId);
+  const atkPct = Math.round(RED_HARE_HALBERD_ATTACK_BONUS * 100);
+  return {
+    type: 'red_hare_halberd',
+    title: '🐎 적토마·방천화극 획득!',
+    subtitle: `${prevName} 토벌 · [적토·화극] 영구 계승`,
+    description: `🐎 적토마·방천화극 획득! [적토·화극] 공격력 +${atkPct}% 영구 보너스를 얻었습니다!`,
+    effectSummary: `[적토·화극] 영구 보유: 아군 모든 공격 시 전투력 +${atkPct}% 영구 가산`,
+    accentColor: '#9e2a22',
+  };
+}
+
+export function formatRedHareHalberdAiLog(
+  conquerorFaction: FactionId,
+  previousHolder: FactionId,
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID
+): string {
+  const ruler = FACTIONS[conquerorFaction].ruler;
+  const prevLabel = getScenarioFactionLabel(previousHolder, scenarioId);
+  return `🐎 [적토·화극] ${ruler}이(가) ${prevLabel}을(를) 토벌하고 적토마와 방천화극을 손에 넣었습니다!`;
+}
+
+export function resolveMengHuoDefeatMastery(
+  scenarioId: ScenarioId,
+  attackerFaction: FactionId,
+  defenderFaction: FactionId,
+  citiesAfterBattle: Record<CityId, CityState>,
+  currentMasteryFaction: FactionId | null
+): {
+  acquiredNow: boolean;
+  nextMasteryFaction: FactionId | null;
+} {
+  if (scenarioId !== 'late_three_kingdoms') {
+    return { acquiredNow: false, nextMasteryFaction: currentMasteryFaction };
+  }
+  if (currentMasteryFaction !== null || defenderFaction !== 'menghuo') {
+    return { acquiredNow: false, nextMasteryFaction: currentMasteryFaction };
+  }
+  const scenario = getScenarioConfig(scenarioId);
+  if (!scenario.majorFactions.includes(attackerFaction as PlayableFactionId)) {
+    return { acquiredNow: false, nextMasteryFaction: currentMasteryFaction };
+  }
+  if (countTerritories(citiesAfterBattle).menghuo === 0) {
+    return { acquiredNow: true, nextMasteryFaction: attackerFaction };
+  }
+  return { acquiredNow: false, nextMasteryFaction: currentMasteryFaction };
+}
+
+export function createGreatFireMasteryModal(): GameEventModalData {
+  return {
+    type: 'great_fire_mastery',
+    title: '🔥 화공 극의 습득! [대화계]',
+    subtitle: '남만군 맹획 토벌 · 화공 100% 대화재 각성',
+    description:
+      '🔥 화공 극의 습득! 등갑군을 불태운 경험으로 [대화계]를 깨우쳤습니다! 이후 모든 화공이 100% 대화재로 발동합니다!',
+    effectSummary:
+      '[대화계] 영구 각성: 모든 화공 100% 대화재 발동 (평상시 -45% / 동남풍 -55% · 육손 -50% / -60%)',
+    accentColor: '#c94a16',
+  };
+}
+
+export function formatGreatFireMasteryAiLog(conquerorFaction: FactionId): string {
+  const ruler = FACTIONS[conquerorFaction].ruler;
+  return `🔥 [대화계] ${ruler}이(가) 남만군 맹획을 토벌하고 화공의 극의를 깨우쳤습니다!`;
 }
 
 export interface AmbushTriggerResult {
@@ -665,6 +982,8 @@ export interface AmbushTriggerResult {
   betrayedCityIds?: CityId[];
   victimFaction?: PlayableFactionId;
   initialTroops?: number;
+  imperialSealHolder?: FactionId;
+  redHareHalberdHolder?: FactionId;
   eventModal?: GameEventModalData;
 }
 
@@ -678,12 +997,61 @@ export function checkAmbushAppearance(
   scenarioId: ScenarioId = DEFAULT_SCENARIO_ID,
   rng: RngFn = Math.random
 ): AmbushTriggerResult {
+  const scenario = getScenarioConfig(scenarioId);
+  const ambushFaction = scenario.ambushFaction;
+
+  // 195 Warlords: Yuan Shu deterministically rises as a bonus boss at turn === 3 in a mid/south neutral city
+  if (ambushFaction === 'yuanshu') {
+    if (ambushAlreadySpawned || turn !== 3) {
+      return { triggered: false, cities };
+    }
+    const neutralCities = ALL_CITY_IDS.map((id) => cities[id]).filter(
+      (c) => c.owner === 'neutral'
+    );
+    if (neutralCities.length === 0) {
+      return { triggered: false, cities };
+    }
+
+    const firstPriorityNeutral = YUANSHU_PRIORITY_CITIES.map((id) => cities[id]).find(
+      (c) => c.owner === 'neutral'
+    );
+    const fallbackNeutral = [...neutralCities].sort((a, b) => a.troops - b.troops);
+    const spawnCity = firstPriorityNeutral ?? fallbackNeutral[0];
+
+    const next = cloneCities(cities);
+    next[spawnCity.id].owner = 'yuanshu';
+    next[spawnCity.id].troops = YUANSHU_NEUTRAL_SPAWN_TROOPS;
+
+    const sealDefPct = Math.round(IMPERIAL_SEAL_DEFENSE_BONUS * 100);
+    const eventModal: GameEventModalData = {
+      type: 'lubu_appearance',
+      title: '원술의 황제 참칭! 중나라 건국 선포',
+      subtitle: `중립 지역 성지 「${spawnCity.name}」 독립`,
+      description: `중립 지역 성지 [${spawnCity.name}]에서 원술이 전국옥쇄를 앞세워 황제를 참칭했습니다! 원술을 토벌하면 전국옥쇄의 능력을 영구 계승할 수 있습니다.`,
+      effectSummary: `${spawnCity.name} 원술군 독립 (병력 ${YUANSHU_NEUTRAL_SPAWN_TROOPS}) · [옥새] 방어 +${sealDefPct}% / 매 턴 본진 +${IMPERIAL_SEAL_TURN_MAIN_CITY_BONUS} (처치 시 계승)`,
+      accentColor: FACTIONS.yuanshu.color,
+      isLuBu: true,
+      ambushFaction: 'yuanshu',
+      victimIsPlayer: false,
+      targetCityId: spawnCity.id,
+      targetCityIds: [spawnCity.id],
+    };
+
+    return {
+      triggered: true,
+      cities: next,
+      ambushFaction: 'yuanshu',
+      betrayedCityId: spawnCity.id,
+      betrayedCityIds: [spawnCity.id],
+      initialTroops: YUANSHU_NEUTRAL_SPAWN_TROOPS,
+      imperialSealHolder: 'yuanshu',
+      eventModal,
+    };
+  }
+
   if (ambushAlreadySpawned || turn < 5) {
     return { triggered: false, cities };
   }
-
-  const scenario = getScenarioConfig(scenarioId);
-  const ambushFaction = scenario.ambushFaction;
   const counts = countTerritories(cities);
   const majorStandings = scenario.majorFactions
     .map((f) => ({
@@ -726,7 +1094,7 @@ export function checkAmbushAppearance(
 
   const next = cloneCities(cities);
   const victimIsPlayer = leader.faction === playerFaction;
-  const leaderName = FACTIONS[leader.faction].name;
+  const leaderName = getScenarioFactionLabel(leader.faction, scenario.id);
 
   if (ambushFaction === 'yellow_turban') {
     const orderedCandidates = [...rearCities, ...frontCities];
@@ -783,51 +1151,6 @@ export function checkAmbushAppearance(
 
   const candidatePool = rearCities.length > 0 ? rearCities : frontCities;
   const betrayedCity = candidatePool[0];
-
-  if (ambushFaction === 'yuanshu') {
-    const initialTroops = Math.round(Math.max(85, avgLeaderTroops * 1.25));
-    next[betrayedCity.id].owner = 'yuanshu';
-    next[betrayedCity.id].troops = initialTroops;
-
-    const eventModal: GameEventModalData = victimIsPlayer
-      ? {
-          type: 'lubu_appearance',
-          title: '원술의 황제 참칭! 중나라 건국 선포',
-          subtitle: `후방 거점 「${betrayedCity.name}」 독립`,
-          description: `전국옥새를 손에 넣은 원술이 아군의 허점을 틈타 「${betrayedCity.name}」에서 스스로 황제를 칭했습니다! 철벽 수비와 매 턴 본진 보충으로 아군을 압박합니다.`,
-          effectSummary: `${betrayedCity.name} 원술군 독립 (병력 ${initialTroops}) · 옥새 [방어 +20% / 매 턴 본진 +20]`,
-          accentColor: FACTIONS.yuanshu.color,
-          isLuBu: true,
-          ambushFaction: 'yuanshu',
-          victimIsPlayer: true,
-          targetCityId: betrayedCity.id,
-          targetCityIds: [betrayedCity.id],
-        }
-      : {
-          type: 'lubu_appearance',
-          title: '천하대란! 원술의 황제 참칭',
-          subtitle: `${leaderName} 휘하 「${betrayedCity.name}」 거병`,
-          description: `전국옥새를 앞세운 원술이 선두 ${leaderName}의 후방 「${betrayedCity.name}」을(를) 장악하고 황제를 참칭했습니다! 선두 세력이 큰 혼란에 빠집니다.`,
-          effectSummary: `${betrayedCity.name} 원술군 독립 (병력 ${initialTroops}) · 원술군이 ${leaderName}을(를) 최우선 공격`,
-          accentColor: FACTIONS.yuanshu.color,
-          isLuBu: true,
-          ambushFaction: 'yuanshu',
-          victimIsPlayer: false,
-          targetCityId: betrayedCity.id,
-          targetCityIds: [betrayedCity.id],
-        };
-
-    return {
-      triggered: true,
-      cities: next,
-      ambushFaction: 'yuanshu',
-      betrayedCityId: betrayedCity.id,
-      betrayedCityIds: [betrayedCity.id],
-      victimFaction: leader.faction,
-      initialTroops,
-      eventModal,
-    };
-  }
 
   if (ambushFaction === 'menghuo') {
     // Strictly exclude all scenario capitals (chengdu, xuchang, jianye) from Meng Huo spawning.
@@ -932,6 +1255,7 @@ export function checkAmbushAppearance(
     betrayedCityIds: [betrayedCity.id],
     victimFaction: leader.faction,
     initialTroops,
+    redHareHalberdHolder: 'lubu',
     eventModal,
   };
 }
@@ -953,17 +1277,71 @@ export interface RandomEventResult {
   maxFireUsesThisTurn: number;
   fireBonusRateThisTurn: number;
   targetCityId?: CityId;
+  affectedCityIds?: CityId[];
+  consumedYellowTurbanSurrender?: boolean;
+}
+
+export interface ThreeTurnEventOptions {
+  pendingYellowTurbanSurrender?: boolean;
+  yellowTurbanDefeatedBy?: FactionId | null;
+  guaranteedGreatFireFaction?: FactionId | null;
 }
 
 export function triggerThreeTurnEvent(
   cities: Record<CityId, CityState>,
   playerFaction: PlayableFactionId,
   rng: RngFn = Math.random,
-  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID,
+  options?: ThreeTurnEventOptions
 ): RandomEventResult {
-  const roll = Math.floor(rng() * 5);
   const next = cloneCities(cities);
   const scenario = getScenarioConfig(scenarioId);
+  let consumedYellowTurbanSurrender = false;
+
+  if (options?.pendingYellowTurbanSurrender) {
+    consumedYellowTurbanSurrender = true;
+    const conqueror = options.yellowTurbanDefeatedBy ?? null;
+    const conquerorCities = conqueror ? getOwnedCities(next, conqueror) : [];
+
+    if (conqueror && conquerorCities.length > 0) {
+      for (const city of conquerorCities) {
+        city.troops += YELLOW_TURBAN_SURRENDER_TROOP_BONUS;
+      }
+      const isPlayerConqueror = conqueror === playerFaction;
+      const rulerName = FACTIONS[conqueror].ruler;
+      const affectedCityIds = conquerorCities.map((c) => c.id);
+
+      return {
+        cities: next,
+        bonusAp: 0,
+        maxFireUsesThisTurn: BASE_MAX_FIRE_USES,
+        fireBonusRateThisTurn: 0,
+        targetCityId: affectedCityIds[0],
+        affectedCityIds,
+        consumedYellowTurbanSurrender: true,
+        eventModal: {
+          type: 'yellow_turban_surrender',
+          title: '🏳️ 특별 이벤트: 황건적 잔당의 투항',
+          subtitle: isPlayerConqueror
+            ? '황건적 토벌 보상 · 잔당 귀순'
+            : `${rulerName} 세력 황건적 토벌 보상`,
+          description: isPlayerConqueror
+            ? `황건적 토벌의 위세에 눌린 잔당들이 대거 항복해 귀순했습니다! 아군 모든 성지에 정예 귀순병 +${YELLOW_TURBAN_SURRENDER_TROOP_BONUS}이 충원됩니다.`
+            : `황건적을 토벌한 ${rulerName}의 세력에 황건적 잔당들이 대거 항복했습니다! ${rulerName}의 모든 성지에 병력 +${YELLOW_TURBAN_SURRENDER_TROOP_BONUS}이 충원됩니다.`,
+          effectSummary: isPlayerConqueror
+            ? `아군 모든 성지(${conquerorCities.length}곳) 정예 귀순병 +${YELLOW_TURBAN_SURRENDER_TROOP_BONUS} 충원`
+            : `${getScenarioFactionLabel(conqueror, scenario.id)} 모든 성지(${conquerorCities.length}곳) 병력 +${YELLOW_TURBAN_SURRENDER_TROOP_BONUS} 충원`,
+          accentColor: '#9a6c04',
+          portraitFaction: 'yellow_turban',
+          conquerorFaction: conqueror,
+          targetCityIds: affectedCityIds,
+        },
+      };
+    }
+    // Conqueror was already eliminated before event turn -> consume flag and fall back to standard event
+  }
+
+  const roll = Math.floor(rng() * 5);
 
   if (roll === 0) {
     // 풍년: All non-neutral cities gain +14 troops
@@ -972,13 +1350,16 @@ export function triggerThreeTurnEvent(
         next[id].troops += 14;
       }
     }
-    const majorNames = scenario.majorFactions.map((f) => FACTIONS[f].shortName).join('·');
-    const ambushName = FACTIONS[scenario.ambushFaction].shortName;
+    const majorNames = scenario.majorFactions
+      .map((f) => getScenarioFactionShortLabel(f, scenario.id))
+      .join('·');
+    const ambushName = getScenarioFactionShortLabel(scenario.ambushFaction, scenario.id);
     return {
       cities: next,
       bonusAp: 0,
       maxFireUsesThisTurn: BASE_MAX_FIRE_USES,
       fireBonusRateThisTurn: 0,
+      ...(consumedYellowTurbanSurrender ? { consumedYellowTurbanSurrender: true } : {}),
       eventModal: {
         type: 'harvest',
         title: '중원 대풍년',
@@ -991,20 +1372,29 @@ export function triggerThreeTurnEvent(
   }
 
   if (roll === 1) {
-    // 적벽의 동남풍: AP +1, maxFireUsesThisTurn = 2, 소규모 제외 + 각 +10%p (기본 40%/55%, 육손 45%/60%)
-    const range = getFireDamageRange(SOUTHEAST_WIND_FIRE_BONUS, playerFaction);
+    // 적벽의 동남풍: AP +1, maxFireUsesThisTurn = 2, 소규모 제외 + 각 +10%p (기본 40%/55%, 육손 45%/60%, [대화계] 100% 대화재)
+    const playerHasGreatFire = options?.guaranteedGreatFireFaction === playerFaction;
+    const range = getFireDamageRange(
+      SOUTHEAST_WIND_FIRE_BONUS,
+      playerFaction,
+      playerHasGreatFire
+    );
     return {
       cities: next,
       bonusAp: 1,
       maxFireUsesThisTurn: SOUTHEAST_WIND_MAX_FIRE_USES,
       fireBonusRateThisTurn: SOUTHEAST_WIND_FIRE_BONUS,
+      ...(consumedYellowTurbanSurrender ? { consumedYellowTurbanSurrender: true } : {}),
       eventModal: {
         type: 'southeast_wind',
         title: '적벽의 동남풍',
         subtitle: '3턴 주기 돌발 사건',
-        description: `순풍이 불어옵니다! 이번 턴 행동력 +1, 화공 2회 사용 가능! 소규모 판정이 제외되어 성공(-${range.minPct}%) 또는 대화재(-${range.maxPct}%)가 발동합니다!`,
-        effectSummary:
-          playerFaction === 'wu'
+        description: playerHasGreatFire
+          ? `순풍이 불어옵니다! 이번 턴 행동력 +1, 화공 2회 사용 가능! [대화계]와 동남풍이 맞물려 모든 화공이 100% 대화재(-${range.maxPct}%)로 작렬합니다!`
+          : `순풍이 불어옵니다! 이번 턴 행동력 +1, 화공 2회 사용 가능! 소규모 판정이 제외되어 성공(-${range.minPct}%) 또는 대화재(-${range.maxPct}%)가 발동합니다!`,
+        effectSummary: playerHasGreatFire
+          ? `행동력 +1 · 화공 2회 (회당 1 AP) · 피해 -${range.maxPct}% 확정!`
+          : playerFaction === 'wu'
             ? `행동력 +1 · 화공 2회 (1타 0 AP / 2타 1 AP) · 피해 -${range.minPct}~${range.maxPct}%`
             : `행동력 +1 · 화공 2회 (회당 1 AP) · 피해 -${range.minPct}~${range.maxPct}%`,
         accentColor: '#b5382a',
@@ -1024,11 +1414,12 @@ export function triggerThreeTurnEvent(
       maxFireUsesThisTurn: BASE_MAX_FIRE_USES,
       fireBonusRateThisTurn: 0,
       targetCityId: hitCity.id,
+      ...(consumedYellowTurbanSurrender ? { consumedYellowTurbanSurrender: true } : {}),
       eventModal: {
         type: 'plague',
         title: '전선 역병 창궐',
         subtitle: `「${hitCity.name}」 일대 전염병 확산`,
-        description: `대군이 밀집한 「${hitCity.name}」(${FACTIONS[hitCity.owner].shortName})에 역병이 돌아 많은 병사가 쓰러졌습니다.`,
+        description: `대군이 밀집한 「${hitCity.name}」(${getScenarioFactionShortLabel(hitCity.owner, scenario.id)})에 역병이 돌아 많은 병사가 쓰러졌습니다.`,
         effectSummary: `${hitCity.name} 병력 -${lost} 손실`,
         accentColor: '#6c584c',
         targetCityId: hitCity.id,
@@ -1054,6 +1445,7 @@ export function triggerThreeTurnEvent(
         maxFireUsesThisTurn: BASE_MAX_FIRE_USES,
         fireBonusRateThisTurn: 0,
         targetCityId: chosen.id,
+        ...(consumedYellowTurbanSurrender ? { consumedYellowTurbanSurrender: true } : {}),
         eventModal: {
           type: 'renowned_general',
           title: '재야 명장의 투항',
@@ -1081,12 +1473,13 @@ export function triggerThreeTurnEvent(
     maxFireUsesThisTurn: BASE_MAX_FIRE_USES,
     fireBonusRateThisTurn: 0,
     targetCityId: target.id,
+    ...(consumedYellowTurbanSurrender ? { consumedYellowTurbanSurrender: true } : {}),
     eventModal: {
       type: 'warlord_infighting',
       title: '적진 군벌 내분',
-      subtitle: `${FACTIONS[target.owner].name} 내부 갈등`,
-      description: `전리품 분배를 둘러싸고 ${FACTIONS[target.owner].name} 진영의 「${target.name}」 수비대 내부에서 내분이 벌어졌습니다.`,
-      effectSummary: `${target.name}(${FACTIONS[target.owner].shortName}) 병력 -${lost}`,
+      subtitle: `${getScenarioFactionLabel(target.owner, scenario.id)} 내부 갈등`,
+      description: `전리품 분배를 둘러싸고 ${getScenarioFactionLabel(target.owner, scenario.id)} 진영의 「${target.name}」 수비대 내부에서 내분이 벌어졌습니다.`,
+      effectSummary: `${target.name}(${getScenarioFactionShortLabel(target.owner, scenario.id)}) 병력 -${lost}`,
       accentColor: '#8d5b1f',
       targetCityId: target.id,
     },
@@ -1116,7 +1509,9 @@ export function planAiAction(
   aiFaction: FactionId,
   ambushTargetFaction: PlayableFactionId | null,
   playerFaction?: PlayableFactionId,
-  scenarioId?: ScenarioId
+  scenarioId?: ScenarioId,
+  imperialSealHolder: FactionId | null = null,
+  redHareHalberdHolder: FactionId | null = null
 ): AiActionPlan | null {
   const owned = getOwnedCities(cities, aiFaction);
   if (owned.length === 0) return null;
@@ -1132,11 +1527,14 @@ export function planAiAction(
       ? 0.9
       : aiFaction === 'yellow_turban'
         ? 0.95
-        : aiFaction === 'yuanshu' || aiFaction === 'menghuo'
-          ? 1.0
-          : 1.12;
+        : aiFaction === 'yuanshu'
+          ? 1.1
+          : aiFaction === 'menghuo'
+            ? 1.0
+            : 1.12;
   const marchRatio: MarchRatio = 0.8;
   const minAttackCityTroops = aiFaction === 'sunjian' ? 10 : 18;
+  const is195MajorAi = scenarioId === 'warlords_195' && aiFaction !== 'yuanshu';
 
   let bestAttack: { fromId: CityId; toId: CityId; score: number } | null = null;
 
@@ -1149,20 +1547,55 @@ export function planAiAction(
       const target = cities[adjId];
       if (target.owner === aiFaction) continue;
 
-      const powerRatio = getExpectedPowerRatio(
-        aiFaction,
-        sendTroops,
-        target,
-        playerFaction || scenarioId ? { playerFaction, scenarioId } : undefined
-      );
-      if (powerRatio < minPowerRatio) continue;
+      const combatOpts: CombatContextOptions | undefined =
+        playerFaction || scenarioId || imperialSealHolder || redHareHalberdHolder
+          ? { playerFaction, scenarioId, imperialSealHolder, redHareHalberdHolder }
+          : undefined;
+      const powerRatio = getExpectedPowerRatio(aiFaction, sendTroops, target, combatOpts);
+      const requiredRatio =
+        is195MajorAi && target.owner === 'neutral' ? 1.05 : minPowerRatio;
+      if (powerRatio < requiredRatio) continue;
 
       const isCapitalTarget = scenario
         ? scenario.capitalCityIds.includes(target.id)
         : target.isImperial;
       let score = powerRatio;
+
+      if (is195MajorAi) {
+        if (target.owner === 'neutral') {
+          const discountedTarget: CityState = {
+            ...target,
+            troops: Math.max(15, target.troops - 25),
+          };
+          const pioneerRatio = getExpectedPowerRatio(
+            aiFaction,
+            sendTroops,
+            discountedTarget,
+            combatOpts
+          );
+          score = Math.min(pioneerRatio, powerRatio + 1.1) + 0.35;
+        } else if (imperialSealHolder && target.owner === imperialSealHolder) {
+          score = powerRatio + 2.2;
+        } else if (target.troops < 20) {
+          score = powerRatio + 1.8;
+        }
+      } else if (aiFaction === 'sunjian' && target.owner === 'neutral') {
+        const discountedTarget: CityState = {
+          ...target,
+          troops: Math.max(15, target.troops - 10),
+        };
+        const neutralBonusRatio = getExpectedPowerRatio(
+          aiFaction,
+          sendTroops,
+          discountedTarget,
+          combatOpts
+        );
+        score = Math.min(neutralBonusRatio, powerRatio + 0.6) + 0.2;
+      } else if (target.owner === 'neutral') {
+        score += 0.12;
+      }
+
       if (isCapitalTarget) score += 0.45;
-      if (target.owner === 'neutral') score += 0.12;
       if (isAmbush && ambushTargetFaction && target.owner === ambushTargetFaction) {
         score += 3.0; // Ambush factions relentlessly prioritize the betrayed leader!
       }
@@ -1209,6 +1642,11 @@ export function planAiAction(
   const recruitTarget = (frontlineCities.length > 0 ? frontlineCities : owned).sort(
     (a, b) => a.troops - b.troops
   )[0];
+
+  // Yuan Shu anti-snowball guard: hold action instead of over-recruiting at >= 85 troops
+  if (aiFaction === 'yuanshu' && recruitTarget.troops >= YUANSHU_AI_RECRUIT_TROOP_CAP) {
+    return null;
+  }
 
   return {
     type: 'recruit',
@@ -1347,7 +1785,10 @@ export function resolveNextPlayerTurnAp(
   };
 }
 
-export function formatEliminationRewardMessage(eliminatedFaction: FactionId): string {
+export function formatEliminationRewardMessage(
+  eliminatedFaction: FactionId,
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID
+): string {
   if (eliminatedFaction === 'lubu') {
     return '🏆 여포군 토벌 완료! 승전의 기세로 다음 턴 행동력 +1 (3회 행동)';
   }
@@ -1359,6 +1800,9 @@ export function formatEliminationRewardMessage(eliminatedFaction: FactionId): st
   }
   if (eliminatedFaction === 'menghuo') {
     return '🏆 남만군 토벌 완료! 승전의 기세로 다음 턴 행동력 +1 (3회 행동)';
+  }
+  if (scenarioId === 'warlords_195' && eliminatedFaction === 'wei') {
+    return '🏆 조조군 멸망! 다음 턴 행동력 +1 획득!';
   }
   const f = FACTIONS[eliminatedFaction];
   if (f.ruler === f.shortName) {

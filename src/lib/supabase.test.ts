@@ -9,6 +9,7 @@ import {
   fetchHallOfFame,
   filterHallOfFameEntries,
   formatHallOfFameDateTime,
+  getHallOfFameFactionLabel,
   normalizeHallOfFameRow,
   normalizeSupabaseUrl,
   submitHallOfFameEntry,
@@ -169,8 +170,8 @@ test('buildHallOfFameInsertPayload builds exact DB columns with explicit scenari
 
   const late3kCases = [
     { faction: 'zhugeliang' as const, nickname: '와룡선생', rank: 'SS' as const, turns: 14, score: 11600 },
-    { faction: 'simayi' as const, nickname: '총총대도독', rank: 'S' as const, turns: 18, score: 10200 },
-    { faction: 'luxun' as const, nickname: '이릉화신', rank: 'A' as const, turns: 22, score: 9250 },
+    { faction: 'simayi' as const, nickname: '위태위사마', rank: 'S' as const, turns: 18, score: 10200 },
+    { faction: 'luxun' as const, nickname: '화계화신', rank: 'A' as const, turns: 22, score: 9250 },
   ];
 
   for (const c of late3kCases) {
@@ -555,4 +556,29 @@ test('formatHallOfFameDateTime safely returns empty string for null, empty, or i
   assert.equal(formatHallOfFameDateTime('   '), '');
   assert.equal(formatHallOfFameDateTime('invalid-date-string'), '');
   assert.equal(formatHallOfFameDateTime('2026-99-99T99:99:99Z'), '');
+});
+
+test('getHallOfFameFactionLabel applies Wei/Shu/Wu state prefixes only to 208 and 228 scenarios and warlord army names to 190 and 195', () => {
+  // 1) 208 three_kingdoms and legacy missing/null/empty scenarioId
+  assert.equal(getHallOfFameFactionLabel('wei', 'three_kingdoms'), '위(조조)');
+  assert.equal(getHallOfFameFactionLabel('wei', undefined), '위(조조)');
+  assert.equal(getHallOfFameFactionLabel('wei', null), '위(조조)');
+  assert.equal(getHallOfFameFactionLabel('wei', ''), '위(조조)');
+  assert.equal(getHallOfFameFactionLabel('shu', 'three_kingdoms'), '촉(유비)');
+  assert.equal(getHallOfFameFactionLabel('wu', 'three_kingdoms'), '오(손권)');
+
+  // 2) 228 late_three_kingdoms
+  assert.equal(getHallOfFameFactionLabel('simayi', 'late_three_kingdoms'), '위(사마의)');
+  assert.equal(getHallOfFameFactionLabel('zhugeliang', 'late_three_kingdoms'), '촉(제갈량)');
+  assert.equal(getHallOfFameFactionLabel('luxun', 'late_three_kingdoms'), '오(육손)');
+
+  // 3) 195 warlords_195 (explicit exception: wei -> 조조군, NOT 위(조조))
+  assert.equal(getHallOfFameFactionLabel('wei', 'warlords_195'), '조조군');
+  assert.equal(getHallOfFameFactionLabel('yuanshao', 'warlords_195'), '원소군');
+  assert.equal(getHallOfFameFactionLabel('sunce', 'warlords_195'), '손책군');
+
+  // 4) 190 anti_dongzhuo
+  assert.equal(getHallOfFameFactionLabel('dongzhuo', 'anti_dongzhuo'), '동탁군');
+  assert.equal(getHallOfFameFactionLabel('yuanshao', 'anti_dongzhuo'), '원소군');
+  assert.equal(getHallOfFameFactionLabel('sunjian', 'anti_dongzhuo'), '손견군');
 });

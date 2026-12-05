@@ -1,4 +1,4 @@
-import { FACTIONS, VICTORY_RANK_STYLES } from '../game/data';
+import { FACTIONS, VICTORY_RANK_STYLES, getScenarioFactionLabel } from '../game/data';
 import {
   PORTRAIT_CROPS,
   PORTRAIT_SEALS,
@@ -46,6 +46,10 @@ export function formatShareText(data: CertificateData): string {
   const displayName = resolveDisplayNickname(data.nickname);
   const scenario = getScenarioConfig(normalizeScenarioId(data.scenarioId));
   const faction = FACTIONS[data.factionId];
+  const factionShareLabel =
+    scenario.id === 'warlords_195' && data.factionId === 'wei'
+      ? getScenarioFactionLabel(data.factionId, scenario.id)
+      : `${faction.shortName} · ${faction.ruler}`;
   const ambushText = data.lubuDefeated
     ? '토벌 완료 (+1,500점)'
     : data.lubuSpawned
@@ -54,7 +58,7 @@ export function formatShareText(data: CertificateData): string {
 
   return [
     `[딸깍 삼국지 — 5분만에 천하통일 · ${scenario.name}]`,
-    `${displayName} 군주 (${faction.shortName} · ${faction.ruler}) 천하통일 달성!`,
+    `${displayName} 군주 (${factionShareLabel}) 천하통일 달성!`,
     `등급: ${data.rank} (${data.rankTitle}) | 최종 점수: ${data.totalScore.toLocaleString('ko-KR')}점`,
     `소요 턴: ${data.turns}턴 | 전투 승리: ${data.battlesWon}/${data.battlesFought} | 최종 병력: ${data.totalTroops.toLocaleString('ko-KR')}명`,
     `${scenario.ambushDefeatLabel}: ${ambushText}`,
@@ -374,7 +378,11 @@ export function generateCertificateCanvas(
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = faction.darkColor;
   ctx.font = `700 26px ${sansFont}`;
-  ctx.fillText(`${scenario.name} · ${faction.name}`, textStartX, heroY + 64);
+  ctx.fillText(
+    `${scenario.name} · ${getScenarioFactionLabel(data.factionId, scenario.id)}`,
+    textStartX,
+    heroY + 64
+  );
 
   ctx.fillStyle = '#1f1a14';
   ctx.font = `900 54px ${serifFont}`;

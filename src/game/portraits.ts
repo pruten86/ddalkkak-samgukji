@@ -208,9 +208,9 @@ export const PORTRAIT_CROPS: Record<SpritePortraitFactionId, PortraitCropConfig>
     imageUrl: LATE3K_PORTRAIT_SHEET_URL,
     sheetWidth: LATE3K_PORTRAIT_SHEET_WIDTH,
     sheetHeight: LATE3K_PORTRAIT_SHEET_HEIGHT,
-    cx: 260,
-    cy: 198,
-    cropSize: 340,
+    cx: 254,
+    cy: 196,
+    cropSize: 356,
     ringColor: '#1e7a53',
     backdropColor: '#f3e5c8',
     rulerName: '제갈량',
@@ -219,9 +219,9 @@ export const PORTRAIT_CROPS: Record<SpritePortraitFactionId, PortraitCropConfig>
     imageUrl: LATE3K_PORTRAIT_SHEET_URL,
     sheetWidth: LATE3K_PORTRAIT_SHEET_WIDTH,
     sheetHeight: LATE3K_PORTRAIT_SHEET_HEIGHT,
-    cx: 792,
-    cy: 212,
-    cropSize: 335,
+    cx: 780,
+    cy: 204,
+    cropSize: 352,
     ringColor: '#1d4f82',
     backdropColor: '#f3e5c8',
     rulerName: '사마의',
@@ -230,9 +230,9 @@ export const PORTRAIT_CROPS: Record<SpritePortraitFactionId, PortraitCropConfig>
     imageUrl: LATE3K_PORTRAIT_SHEET_URL,
     sheetWidth: LATE3K_PORTRAIT_SHEET_WIDTH,
     sheetHeight: LATE3K_PORTRAIT_SHEET_HEIGHT,
-    cx: 264,
-    cy: 676,
-    cropSize: 330,
+    cx: 258,
+    cy: 668,
+    cropSize: 358,
     ringColor: '#c03221',
     backdropColor: '#f3e5c8',
     rulerName: '육손',
@@ -241,9 +241,9 @@ export const PORTRAIT_CROPS: Record<SpritePortraitFactionId, PortraitCropConfig>
     imageUrl: LATE3K_PORTRAIT_SHEET_URL,
     sheetWidth: LATE3K_PORTRAIT_SHEET_WIDTH,
     sheetHeight: LATE3K_PORTRAIT_SHEET_HEIGHT,
-    cx: 776,
-    cy: 682,
-    cropSize: 330,
+    cx: 772,
+    cy: 674,
+    cropSize: 336,
     ringColor: '#d46b08',
     backdropColor: '#f3e5c8',
     rulerName: '맹획',
@@ -672,7 +672,7 @@ export const LORD_DIALOGUES: Record<PlayableFactionId, Record<LordReactionTrigge
   },
   zhugeliang: {
     idle: [
-      '목우유마로 군량을 실어 나르고, 기산으로 북벌의 깃발을 올리리라.',
+      '기산으로 북벌의 깃발을 올리고, 보급과 기동으로 중원을 평정하리라.',
       '턴당 첫 수송은 행동력이 들지 않으니 전선으로 병력을 집중하시오.',
       '신묘한 계책과 치밀한 보급이 곧 천하통일의 길입니다.',
     ],
@@ -685,7 +685,7 @@ export const LORD_DIALOGUES: Record<PlayableFactionId, Record<LordReactionTrigge
       '지략으로 성문을 열었노라. 군율을 엄히 하고 전선을 다지시오.',
     ],
     attack_lose: [
-      '잠시 수읽기가 어긋났군… 목우 보급으로 전열을 재정비하겠소.',
+      '잠시 수읽기가 어긋났군… 북벌 보급으로 전열을 재정비하겠소.',
       '서두를 것 없소. 병력을 한곳에 모아 다시 허를 찌르리다.',
     ],
     defend_win: [
@@ -746,13 +746,13 @@ export const LORD_DIALOGUES: Record<PlayableFactionId, Record<LordReactionTrigge
   },
   luxun: {
     idle: [
-      '이릉의 화공을 기억하는가. 불길로 성을 태운 뒤 단숨에 베어 넘기리라!',
+      '화계의 위력을 기억하는가. 불길로 성을 태운 뒤 단숨에 베어 넘기리라!',
       '먼저 화공으로 적진을 불태우고, 불타는 성지를 덮쳐 승부를 가르시오.',
       '붉은 깃발과 거센 화염으로 천하 삼분의 판도를 뒤집겠소.',
     ],
     recruit: [
       '강동의 정예가 집결했소! 화공과 맹공으로 전선을 돌파합시다.',
-      '병력이 충원되었으니 이제 이릉의 전법을 펼칠 차례요.',
+      '병력이 충원되었으니 이제 화계의 전법을 펼칠 차례요.',
     ],
     attack_win: [
       '불길에 흔들린 적진은 종잇장처럼 무너지는 법! 통쾌한 승리요!',
@@ -764,18 +764,18 @@ export const LORD_DIALOGUES: Record<PlayableFactionId, Record<LordReactionTrigge
     ],
     defend_win: [
       '강동의 방어선을 얕본 대가다! 적의 공세를 멋지게 막아냈소!',
-      '수성에 성공했소! 이제 이릉의 화염으로 되갚아 줄 차례요.',
+      '수성에 성공했소! 이제 화계의 화염으로 되갚아 줄 차례요.',
     ],
     defend_lose: [
       '성지를 잃었소… 즉시 화공과 반격으로 되찾아 오겠소!',
       '물러선 자리에 반드시 불길을 안겨주고 수복하리다.',
     ],
     fire: [
-      '이릉의 대화염이 타오른다! 불길에 휩싸인 저 성지를 지금 바로 공격하시오!',
+      '화계의 대화염이 타오른다! 불길에 휩싸인 저 성지를 지금 바로 공격하시오!',
       '거센 불길이 적진을 집어삼켰소! 화공 성지 공격 +20%의 호기요!',
     ],
     lubu_spawn: [
-      '남만왕 맹획의 등갑군이 나타났다! 불에 약한 등갑군에게 이릉의 화공을 선사하라!',
+      '남만왕 맹획의 등갑군이 나타났다! 불에 약한 등갑군에게 화계의 화공을 선사하라!',
     ],
     lubu_defeated: [
       '등갑군마저 재로 돌아갔다! 오나라 대도독의 이름을 천하에 새겼노라!',

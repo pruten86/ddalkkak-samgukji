@@ -1,5 +1,5 @@
 import { ArrowLeft, Trophy } from 'lucide-react';
-import { FACTIONS, VICTORY_RANK_GUIDE_TEXT } from '../game/data';
+import { FACTIONS, VICTORY_RANK_GUIDE_TEXT, getScenarioFactionLabel } from '../game/data';
 import {
   SCENARIO_ORDER,
   getScenarioConfig,
@@ -25,6 +25,20 @@ function getDisplayFactionOrder(scenarioId: ScenarioId): PlayableFactionId[] {
     return ['wei', 'shu', 'wu'];
   }
   return [...getScenarioConfig(scenarioId).majorFactions];
+}
+
+export function getLobbyFactionCardTitle(
+  factionId: PlayableFactionId,
+  scenarioId: ScenarioId
+): string {
+  if (scenarioId === 'warlords_195' && factionId === 'wei') {
+    return '조조군 (조조)';
+  }
+  return getScenarioFactionLabel(factionId, scenarioId);
+}
+
+export function getLobbyStartButtonLabel(factionId: PlayableFactionId): string {
+  return `${FACTIONS[factionId].ruler} 세력으로 출정하기`;
 }
 
 export function LobbyScreen({
@@ -174,8 +188,16 @@ export function LobbyScreen({
           {/* Scenario Intro Copy */}
           <div
             data-testid="lobby-intro-copy"
-            className="mb-5 max-w-2xl space-y-0.5 text-sm leading-relaxed text-[#473d31] break-keep text-pretty sm:text-base"
+            className="mb-5 max-w-2xl space-y-1.5 text-sm leading-relaxed text-[#473d31] break-keep text-pretty sm:text-base"
           >
+            <div className="mb-1">
+              <span
+                data-testid="lobby-common-pioneer-badge"
+                className="inline-flex items-center rounded-md border border-[#cbb487] bg-[#f4e8ce]/95 px-2.5 py-1 text-xs font-bold text-[#5e3f10] shadow-2xs break-keep"
+              >
+                🚩 공통 규칙 · 중립 지역 성지 점령 시 개척 보급 +10
+              </span>
+            </div>
             <p>{scenario.description}</p>
             {isMultiCapital && (
               <p
@@ -184,6 +206,15 @@ export function LobbyScreen({
               >
                 ★ 삼국 수도(성도·허창·건업) 점령 시 매 턴 +{scenario.capitalSupplyPerTurn} 병력
                 보급 · 수성 방어력 +{Math.round(scenario.capitalDefenseBonus * 100)}%
+              </p>
+            )}
+            {selectedScenario === 'warlords_195' && (
+              <p
+                data-testid="lobby-195-rule"
+                className="text-xs font-semibold text-[#7a5a18] sm:text-sm"
+              >
+                ★ 3턴 중립 지역 성지 원술 독립 · 원술 토벌 시 [옥새] (방어 +10% · 본진 +12) 영구
+                계승
               </p>
             )}
             <p>
@@ -201,9 +232,15 @@ export function LobbyScreen({
                 </legend>
                 <span
                   data-testid="lobby-ambush-badge"
-                  className="inline-flex items-center rounded-full border border-[#d6c8ad]/80 bg-[#f6efe0]/85 px-2.5 py-0.5 text-[11px] font-medium text-[#5a4a3a]"
+                  className="inline-flex items-center rounded-full border border-[#d6c8ad]/80 bg-[#f6efe0]/85 px-2.5 py-0.5 text-[11px] font-medium text-[#5a4a3a] break-keep"
                 >
-                  돌발 변란: {FACTIONS[scenario.ambushFaction].name} [{FACTIONS[scenario.ambushFaction].traitName}]
+                  {selectedScenario === 'warlords_195'
+                    ? '돌발 변란: 원술 [옥새] (중립 지역 성지 출현 · 처치 시 계승)'
+                    : selectedScenario === 'anti_dongzhuo'
+                      ? '돌발 변란: 황건적 [봉기] (2거점 봉기 · 토벌 시 잔당 투항)'
+                      : selectedScenario === 'late_three_kingdoms'
+                        ? '돌발 변란: 남만군 맹획 [등갑] (토벌 시 [대화계] 습득)'
+                        : '돌발 변란: 여포 [무쌍] (토벌 시 [적토·화극] 계승)'}
                 </span>
               </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
@@ -232,13 +269,14 @@ export function LobbyScreen({
                       <div className="mb-2 flex w-full items-center gap-2.5">
                         <LordPortrait
                           faction={fid}
+                          scenarioId={selectedScenario}
                           emotion={active ? 'victory' : 'idle'}
                           size="sm"
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-1.5">
                             <span className="font-display text-base font-bold text-[#1f1a15] whitespace-nowrap">
-                              {f.name}
+                              {getLobbyFactionCardTitle(fid, selectedScenario)}
                             </span>
                             <span
                               className="h-3 w-3 shrink-0 rounded-sm border border-black/20"
@@ -309,7 +347,7 @@ export function LobbyScreen({
               className="inline-flex min-h-[48px] items-center justify-center gap-2.5 rounded-md px-8 py-3 font-display text-base font-bold text-[#faf5ea] shadow-md transition-transform duration-150 hover:brightness-110 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap"
               style={{ backgroundColor: FACTIONS[activeFaction].color }}
             >
-              <span>{FACTIONS[activeFaction].ruler} 세력으로 출정하기</span>
+              <span>{getLobbyStartButtonLabel(activeFaction)}</span>
               <span aria-hidden="true">→</span>
             </button>
 

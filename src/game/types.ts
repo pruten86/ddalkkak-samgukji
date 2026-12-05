@@ -89,6 +89,7 @@ export interface ScenarioConfig {
   capitalSupplyPerTurn: number;
   capitalDefenseBonus: number;
   startingCities: Partial<Record<CityId, ScenarioCityOverride>>;
+  neutralTroopOverrides?: Partial<Record<CityId, number>>;
 }
 
 export interface CityDefinition {
@@ -126,6 +127,7 @@ export interface BattleResult {
   attackerWon: boolean;
   remainingTroops: number;
   plunderBonus?: number;
+  pioneerBonus?: number;
   lossSaved?: number;
   fireBonusApplied?: boolean;
 }
@@ -155,7 +157,11 @@ export type RandomEventType =
   | 'plague'
   | 'renowned_general'
   | 'warlord_infighting'
-  | 'lubu_appearance';
+  | 'lubu_appearance'
+  | 'imperial_seal'
+  | 'yellow_turban_surrender'
+  | 'red_hare_halberd'
+  | 'great_fire_mastery';
 
 export interface GameEventModalData {
   type: RandomEventType;
@@ -166,6 +172,8 @@ export interface GameEventModalData {
   accentColor: string;
   isLuBu?: boolean;
   ambushFaction?: AmbushFactionId;
+  portraitFaction?: FactionId;
+  conquerorFaction?: FactionId;
   victimIsPlayer?: boolean;
   targetCityId?: CityId;
   targetCityIds?: CityId[];
@@ -208,6 +216,11 @@ export interface GameState {
   lubuSpawned: boolean;
   lubuDefeated: boolean;
   lubuTargetFaction: PlayableFactionId | null;
+  imperialSealHolder: FactionId | null;
+  redHareHalberdHolder: FactionId | null;
+  guaranteedGreatFireFaction: FactionId | null;
+  yellowTurbanDefeatedBy: FactionId | null;
+  pendingYellowTurbanSurrender: boolean;
   isAiTurn: boolean;
   activeAiFaction: FactionId | null;
   pendingEvent: GameEventModalData | null;

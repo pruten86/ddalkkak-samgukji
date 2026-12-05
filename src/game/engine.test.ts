@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INITIAL_CITIES, FACTIONS, ALL_CITY_IDS } from './data';
+import {
+  ALL_CITY_IDS,
+  FACTIONS,
+  INITIAL_CITIES,
+  getHallOfFameFactionLabel,
+  getScenarioFactionLabel,
+  getScenarioFactionShortLabel,
+} from './data';
+import {
+  getLobbyFactionCardTitle,
+  getLobbyStartButtonLabel,
+} from '../components/LobbyScreen';
 import {
   applyEndOfRoundGrowth,
   calculateAchievementScore,
@@ -10,15 +21,22 @@ import {
   checkAmbushAppearance,
   checkLuBuAppearance,
   countTerritories,
+  createGreatFireMasteryModal,
+  createImperialSealModal,
   createInitialCities,
   createInitialGameState,
+  createRedHareHalberdModal,
   executeFireAttack,
   executeMarchOrTransport,
   executeRecruit,
   formatEliminationRewardMessage,
+  formatGreatFireMasteryAiLog,
+  formatRedHareHalberdAiLog,
+  formatYellowTurbanDefeatSurrenderLog,
   getAttackMultiplier,
   getCombatForecast,
   getDefenseMultiplier,
+  getExpectedPowerRatio,
   getFireApCost,
   getFireDamageRange,
   getFireLossRate,
@@ -32,7 +50,11 @@ import {
   planAiAction,
   reserveVictoryBonusAp,
   resolveCombat,
+  resolveImperialSealInheritance,
+  resolveMengHuoDefeatMastery,
   resolveNextPlayerTurnAp,
+  resolveRedHareHalberdInheritance,
+  resolveYellowTurbanDefeat,
   rollFireOutcome,
   triggerThreeTurnEvent,
 } from './engine';
@@ -72,7 +94,8 @@ test('faction traits apply properly to recruit, attack, defense, and Luoyang imp
 
   assert.equal(FACTIONS.wei.attackMult, 1.15);
   assert.equal(FACTIONS.wu.defenseMult, 1.2);
-  assert.equal(FACTIONS.lubu.attackMult, 1.35);
+  assert.equal(FACTIONS.lubu.attackMult, 1.2);
+  assert.equal(getAttackMultiplier('lubu', { hasRedHareHalberd: true }), 1.35);
   assert.equal(FACTIONS.lubu.defenseMult, 1.1);
 
   // Luoyang adds +10% defense (Wu +20% + Luoyang +10% = +30%)
@@ -251,7 +274,7 @@ test('Lu Bu AI targets betrayed leader aggressively at >= 0.9 power ratio', () =
   cities.jiangling.owner = 'neutral';
   cities.jiangling.troops = 30; // easy neutral, but Shu is betrayed target!
 
-  const plan = planAiAction(cities, 'lubu', 'shu');
+  const plan = planAiAction(cities, 'lubu', 'shu', undefined, 'three_kingdoms', null, 'lubu');
   assert.ok(plan);
   assert.equal(plan.type, 'attack');
   if (plan.type === 'attack') {
@@ -536,6 +559,9 @@ test('all 4 scenarios initialize with 3 major factions (2 cities each: 70 & 55) 
     if (scenarioId === 'late_three_kingdoms') {
       assert.equal(cities.luoyang.owner, 'simayi', '228 Luoyang starts owned by Sima Yi');
       assert.equal(cities.luoyang.troops, 55, '228 Luoyang starts with 55 troops');
+    } else if (scenarioId === 'warlords_195') {
+      assert.equal(cities.luoyang.owner, 'neutral', '195 Luoyang starts neutral');
+      assert.equal(cities.luoyang.troops, 40, '195 Luoyang starts with 40 troops');
     } else {
       assert.equal(cities.luoyang.owner, 'neutral', `${scenarioId} Luoyang starts neutral`);
       assert.equal(cities.luoyang.troops, 75, `${scenarioId} Luoyang starts with 75 troops`);
@@ -558,14 +584,24 @@ test('all 4 scenarios initialize with 3 major factions (2 cities each: 70 & 55) 
   assert.deepEqual([cities190.changsha.owner, cities190.changsha.troops], ['sunjian', 70]);
   assert.deepEqual([cities190.chaisang.owner, cities190.chaisang.troops], ['sunjian', 55]);
 
-  // Spot-check 195 Warlords placements
+  // Spot-check 195 Warlords placements (Wei: xuchang + hefei; xiapi neutral 50; luoyang neutral 65)
   const cities195 = createInitialCities('warlords_195');
   assert.deepEqual([cities195.ye.owner, cities195.ye.troops], ['yuanshao', 70]);
   assert.deepEqual([cities195.beiping.owner, cities195.beiping.troops], ['yuanshao', 55]);
   assert.deepEqual([cities195.xuchang.owner, cities195.xuchang.troops], ['wei', 70]);
-  assert.deepEqual([cities195.xiapi.owner, cities195.xiapi.troops], ['wei', 55]);
+  assert.deepEqual([cities195.hefei.owner, cities195.hefei.troops], ['wei', 55]);
   assert.deepEqual([cities195.jianye.owner, cities195.jianye.troops], ['sunce', 70]);
   assert.deepEqual([cities195.kuaiji.owner, cities195.kuaiji.troops], ['sunce', 55]);
+  assert.deepEqual([cities195.xiapi.owner, cities195.xiapi.troops], ['neutral', 50]);
+  assert.deepEqual([cities195.luoyang.owner, cities195.luoyang.troops], ['neutral', 40]);
+
+  // Regression check: other 3 scenarios keep their original Luoyang initial ownership & troop counts
+  const reg208 = createInitialCities('three_kingdoms');
+  const reg190 = createInitialCities('anti_dongzhuo');
+  const reg228 = createInitialCities('late_three_kingdoms');
+  assert.deepEqual([reg208.luoyang.owner, reg208.luoyang.troops], ['neutral', 75]);
+  assert.deepEqual([reg190.luoyang.owner, reg190.luoyang.troops], ['neutral', 75]);
+  assert.deepEqual([reg228.luoyang.owner, reg228.luoyang.troops], ['simayi', 55]);
 });
 
 test('new playable faction passives: Dong Zhuo plunder & recruit -15%, Yuan Shao +6/city, Sun Jian 1 garrison, Sun Ce +25% atk / -15% def / 1 AP fire', () => {
@@ -580,8 +616,9 @@ test('new playable faction passives: Dong Zhuo plunder & recruit -15%, Yuan Shao
   const dzAttack = executeMarchOrTransport(citiesDz, 'changan', 'luoyang', 0.8, () => 0.5);
   assert.ok(dzAttack?.battle?.attackerWon);
   assert.equal(dzAttack.battle.plunderBonus, 15);
+  assert.equal(dzAttack.battle.pioneerBonus, 10);
   assert.equal(dzAttack.cities.luoyang.owner, 'dongzhuo');
-  assert.equal(dzAttack.cities.luoyang.troops, dzAttack.battle.remainingTroops + 15);
+  assert.equal(dzAttack.cities.luoyang.troops, dzAttack.battle.remainingTroops + 15 + 10);
 
   // 2. Yuan Shao [명문]: every owned city gains +6 troops at end of round
   const citiesYs = createInitialCities('anti_dongzhuo');
@@ -593,8 +630,10 @@ test('new playable faction passives: Dong Zhuo plunder & recruit -15%, Yuan Shao
   assert.equal(ysGrowth.cities.xuchang.troops, 46);
   assert.equal(ysGrowth.yuanshaoBonusCities.length, 3);
 
-  // 3. Sun Jian [맹호]: atk 1.15, minimum garrison 1 instead of 5
+  // 3. Sun Jian [맹호]: atk 1.15 vs rivals, 1.25 (+25%) vs neutral cities, minimum garrison 1 instead of 5
   assert.equal(getAttackMultiplier('sunjian'), 1.15);
+  assert.equal(getAttackMultiplier('sunjian', { targetOwner: 'dongzhuo' }), 1.15);
+  assert.equal(getAttackMultiplier('sunjian', { targetOwner: 'neutral' }), 1.25);
   assert.equal(getMinGarrisonTroops('sunjian'), 1);
   assert.equal(getMinGarrisonTroops('wei'), 5);
   assert.equal(getSendTroops(5, 0.8, 'sunjian'), 4); // leaves 1
@@ -603,6 +642,58 @@ test('new playable faction passives: Dong Zhuo plunder & recruit -15%, Yuan Shao
   assert.equal(getSendTroops(5, 0.8, 'wei'), 0);
 
   const citiesSj = createInitialCities('anti_dongzhuo');
+  // Combat & forecast both apply 1.25 vs neutral and 1.15 vs rival
+  const sjVsNeutral = resolveCombat(
+    'changsha',
+    'sunjian',
+    100,
+    { ...citiesSj.jiangling, owner: 'neutral', troops: 60 },
+    () => 0.5,
+    { scenarioId: 'anti_dongzhuo' }
+  );
+  const sjVsRival = resolveCombat(
+    'changsha',
+    'sunjian',
+    100,
+    { ...citiesSj.jiangling, owner: 'dongzhuo', troops: 60 },
+    () => 0.5,
+    { scenarioId: 'anti_dongzhuo' }
+  );
+  assert.ok(Math.abs(sjVsNeutral.attackPower - 125) < 1e-6);
+  assert.ok(Math.abs(sjVsRival.attackPower - 115) < 1e-6);
+
+  // Forecast: 100 troops (50% send = 50) vs 55 troops:
+  // neutral: 50 * 1.25 / 55 = 1.136 -> 박빙, whereas 54 troops -> 50 * 1.25 / 54 = 1.157 -> 우세
+  // rival:   50 * 1.15 / 54 = 1.064 -> 박빙
+  const sjForecastNeutral = getCombatForecast(
+    { ...citiesSj.changsha, troops: 100 },
+    { ...citiesSj.jiangling, owner: 'neutral', troops: 54 },
+    0.5,
+    { scenarioId: 'anti_dongzhuo' }
+  );
+  const sjForecastRival = getCombatForecast(
+    { ...citiesSj.changsha, troops: 100 },
+    { ...citiesSj.jiangling, owner: 'dongzhuo', troops: 54 },
+    0.5,
+    { scenarioId: 'anti_dongzhuo' }
+  );
+  assert.equal(sjForecastNeutral, '우세');
+  assert.equal(sjForecastRival, '박빙');
+
+  // AI Sun Jian prioritizes neutral expansion (-10 effective defender discount) over equal rival
+  const sjAiCities = createInitialCities('anti_dongzhuo');
+  sjAiCities.changsha.troops = 100;
+  sjAiCities.chaisang.troops = 10;
+  sjAiCities.jiangling.owner = 'neutral';
+  sjAiCities.jiangling.troops = 50;
+  sjAiCities.kuaiji.owner = 'yuanshao';
+  sjAiCities.kuaiji.troops = 50;
+  const sjPlan = planAiAction(sjAiCities, 'sunjian', null, 'dongzhuo', 'anti_dongzhuo');
+  assert.equal(sjPlan?.type, 'attack');
+  if (sjPlan?.type === 'attack') {
+    assert.equal(sjPlan.toId, 'jiangling');
+  }
+
   citiesSj.changsha.troops = 5;
   const sjTransport = executeMarchOrTransport(citiesSj, 'changsha', 'chaisang', 0.8);
   assert.ok(sjTransport);
@@ -610,10 +701,11 @@ test('new playable faction passives: Dong Zhuo plunder & recruit -15%, Yuan Shao
   assert.equal(sjTransport.cities.changsha.troops, 1);
   assert.equal(sjTransport.cities.chaisang.troops, 59);
 
-  // 4. Sun Ce [강습]: atk 1.25, def 0.85, fire costs 1 AP (0 AP remains Wu-exclusive)
+  // 4. Sun Ce [강습]: atk 1.25, def 0.90 (-10%, cleanly offset by +10% Imperial Seal), fire costs 1 AP
   assert.equal(getAttackMultiplier('sunce'), 1.25);
-  assert.equal(getDefenseMultiplier('sunce', false), 0.85);
-  assert.ok(Math.abs(getDefenseMultiplier('sunce', true) - 0.95) < 1e-6);
+  assert.equal(getDefenseMultiplier('sunce', false), 0.9);
+  assert.ok(Math.abs(getDefenseMultiplier('sunce', true) - 1.0) < 1e-6);
+  assert.ok(Math.abs(getDefenseMultiplier('sunce', false, false, 0.1, true) - 1.0) < 1e-6);
   assert.equal(getFireApCost('sunce', 0), 1);
   assert.equal(canUseFireAttack('sunce', 0, 0, 1), false);
   assert.equal(canUseFireAttack('sunce', 1, 0, 1), true);
@@ -662,35 +754,333 @@ test('190 Yellow Turban ambush spawns in up to 2 vulnerable cities simultaneousl
   assert.equal(hasDefeatedAmbush(true, trigger.cities, 'yellow_turban'), true);
 });
 
-test('195 Yuan Shu ambush spawns in 1 rear city with +20% def and +20 main city growth every turn regardless of Luoyang', () => {
+test('195 Yuan Shu spawns deterministically on turn === 3 in mid/south neutral priority order with 85 troops, 1.0/1.0/1.0 stats, no pioneer bonus, and balanced AI (1.10 threshold & 85 recruit cap)', () => {
+  // Base stats for Yuan Shu are cleanly 1.0/1.0/1.0; [옥새] bonus (+10% def, +12 main city) is dynamic via imperialSealHolder
+  assert.equal(FACTIONS.yuanshu.attackMult, 1.0);
+  assert.equal(FACTIONS.yuanshu.defenseMult, 1.0);
+  assert.equal(FACTIONS.yuanshu.recruitMult, 1.0);
   assert.equal(getAttackMultiplier('yuanshu'), 1.0);
-  assert.equal(getDefenseMultiplier('yuanshu', false), 1.2);
-  assert.ok(Math.abs(getDefenseMultiplier('yuanshu', true) - 1.3) < 1e-6);
+  assert.equal(getRecruitAmount('yuanshu'), 35);
+  assert.equal(getDefenseMultiplier('yuanshu', false, false, 0.1, false), 1.0);
+  assert.ok(Math.abs(getDefenseMultiplier('yuanshu', false, false, 0.1, true) - 1.1) < 1e-6);
+  assert.ok(Math.abs(getDefenseMultiplier('yuanshu', true, false, 0.1, true) - 1.2) < 1e-6);
 
-  const cities = createInitialCities('warlords_195');
-  const weiCities: CityId[] = ['xuchang', 'xiapi', 'hefei', 'luoyang', 'xiangyang', 'ye', 'beiping'];
-  for (const id of weiCities) {
-    cities[id].owner = 'wei';
-    cities[id].troops = 80;
+  // Initial game state starts with imperialSealHolder = null
+  const init195 = createInitialGameState('wei', 'playing', 'warlords_195');
+  assert.equal(init195.imperialSealHolder, null);
+
+  // Does not spawn on turn 2 or turn 4
+  const baseCities = createInitialCities('warlords_195');
+  assert.equal(
+    checkAmbushAppearance(baseCities, 2, false, 'wei', 'warlords_195', () => 0.0).triggered,
+    false
+  );
+  assert.equal(
+    checkAmbushAppearance(baseCities, 4, false, 'wei', 'warlords_195', () => 0.0).triggered,
+    false
+  );
+
+  // Turn === 3 spawns deterministically (even rng = 0.999) on first neutral in priority order ['chaisang', 'xiangyang', ...]
+  const turn3Hit = checkAmbushAppearance(baseCities, 3, false, 'wei', 'warlords_195', () => 0.999);
+  assert.equal(turn3Hit.triggered, true);
+  assert.equal(turn3Hit.ambushFaction, 'yuanshu');
+  assert.deepEqual(turn3Hit.betrayedCityIds, ['chaisang']);
+  assert.equal(turn3Hit.cities.chaisang.owner, 'yuanshu');
+  assert.equal(turn3Hit.cities.chaisang.troops, 85);
+  assert.equal(turn3Hit.imperialSealHolder, 'yuanshu');
+
+  // If chaisang is already taken, picks next in priority order ('xiangyang'), even if changsha has fewer troops
+  const nextPriorityCities = createInitialCities('warlords_195');
+  nextPriorityCities.chaisang.owner = 'sunce';
+  nextPriorityCities.changsha.troops = 10;
+  nextPriorityCities.xiangyang.troops = 60;
+  const turn3Next = checkAmbushAppearance(
+    nextPriorityCities,
+    3,
+    false,
+    'sunce',
+    'warlords_195',
+    () => 0.99
+  );
+  assert.equal(turn3Next.triggered, true);
+  assert.deepEqual(turn3Next.betrayedCityIds, ['xiangyang']);
+  assert.equal(turn3Next.cities.xiangyang.troops, 85);
+
+  // Falls back to lowest-troop remaining neutral city (e.g. xiapi) if all 8 priority cities are occupied
+  const fallbackCities = createInitialCities('warlords_195');
+  for (const cid of [
+    'chaisang',
+    'xiangyang',
+    'changsha',
+    'jiangling',
+    'hanzhong',
+    'chengdu',
+    'luoyang',
+    'changan',
+  ] as CityId[]) {
+    fallbackCities[cid].owner = 'wei';
   }
-  cities.beiping.troops = 25; // rear city (only adj ye, which is wei)
+  const turn3Fallback = checkAmbushAppearance(
+    fallbackCities,
+    3,
+    false,
+    'wei',
+    'warlords_195',
+    () => 0.5
+  );
+  assert.equal(turn3Fallback.triggered, true);
+  assert.deepEqual(turn3Fallback.betrayedCityIds, ['xiapi']);
+  assert.equal(turn3Fallback.cities.xiapi.owner, 'yuanshu');
+  assert.equal(turn3Fallback.cities.xiapi.troops, 85);
 
-  const trigger = checkAmbushAppearance(cities, 6, false, 'wei', 'warlords_195', () => 0.1);
-  assert.equal(trigger.triggered, true);
-  assert.equal(trigger.ambushFaction, 'yuanshu');
-  assert.deepEqual(trigger.betrayedCityIds, ['beiping']);
-  assert.equal(trigger.cities.beiping.owner, 'yuanshu');
-  const avg = (25 + 80 * 6) / 7;
-  assert.equal(trigger.cities.beiping.troops, Math.round(Math.max(85, avg * 1.25)));
+  // Skipped completely if 0 neutral cities remain on turn 3
+  const noNeutralCities = createInitialCities('warlords_195');
+  for (const id of ALL_CITY_IDS) {
+    if (noNeutralCities[id].owner === 'neutral') {
+      noNeutralCities[id].owner = 'wei';
+    }
+  }
+  const skipped = checkAmbushAppearance(
+    noNeutralCities,
+    3,
+    false,
+    'wei',
+    'warlords_195',
+    () => 0.0
+  );
+  assert.equal(skipped.triggered, false);
 
-  // Add a 2nd weaker Yuan Shu city — only the highest-troop city gets +20 regardless of Luoyang
-  trigger.cities.ye.owner = 'yuanshu';
-  trigger.cities.ye.troops = 40;
-  const beipingBefore = trigger.cities.beiping.troops;
-  const growth = applyEndOfRoundGrowth(trigger.cities);
-  assert.equal(growth.yuanshuBonusCityId, 'beiping');
-  assert.equal(growth.cities.beiping.troops, beipingBefore + 20);
-  assert.equal(growth.cities.ye.troops, 40);
+  // Yuan Shu does NOT receive pioneer supply (+10) when capturing a neutral city
+  const ysNeutralCap = createInitialCities('warlords_195');
+  ysNeutralCap.chaisang.owner = 'yuanshu';
+  ysNeutralCap.chaisang.troops = 100;
+  ysNeutralCap.changsha.owner = 'neutral';
+  ysNeutralCap.changsha.troops = 20;
+  const ysCap = executeMarchOrTransport(ysNeutralCap, 'chaisang', 'changsha', 0.8, () => 0.5, {
+    playerFaction: 'wei',
+    scenarioId: 'warlords_195',
+    imperialSealHolder: 'yuanshu',
+  });
+  assert.ok(ysCap?.battle?.attackerWon);
+  assert.equal(ysCap.battle.pioneerBonus, undefined);
+  assert.equal(ysCap.cities.changsha.troops, ysCap.battle.remainingTroops);
+
+  // Yuan Shu AI recruits when < 85 troops, stops recruiting at >= 85 (grows via [옥새] +12/turn), and attacks at >= 1.10 ratio
+  const ysAiCities = createInitialCities('warlords_195');
+  for (const id of ALL_CITY_IDS) {
+    ysAiCities[id].owner = 'wei';
+    ysAiCities[id].troops = 65;
+  }
+  ysAiCities.chaisang.owner = 'yuanshu';
+  ysAiCities.chaisang.troops = 84; // 80% send = 67 vs 65 wei (ratio 1.031 < 1.10) and 84 < 85 -> recruits
+  const ysRecruitPlan = planAiAction(ysAiCities, 'yuanshu', null, 'wei', 'warlords_195', 'yuanshu');
+  assert.equal(ysRecruitPlan?.type, 'recruit');
+
+  ysAiCities.chaisang.troops = 85; // 80% send = 68 vs 65 wei (ratio 1.046 < 1.10) and 85 >= 85 -> holds (null)
+  const ysHold85 = planAiAction(ysAiCities, 'yuanshu', null, 'wei', 'warlords_195', 'yuanshu');
+  assert.equal(ysHold85, null);
+
+  // After [옥새] end-of-round growth (+12), Yuan Shu reaches 97 troops (80% send = 77 vs 65 wei -> ratio 1.185 >= 1.10) -> attacks!
+  const ysGrown = applyEndOfRoundGrowth(ysAiCities, 'warlords_195', 'yuanshu');
+  assert.equal(ysGrown.cities.chaisang.troops, 97);
+  const ysAttackAfterGrowth = planAiAction(
+    ysGrown.cities,
+    'yuanshu',
+    null,
+    'wei',
+    'warlords_195',
+    'yuanshu'
+  );
+  assert.equal(ysAttackAfterGrowth?.type, 'attack');
+
+  // Even right at 85 troops, Yuan Shu attacks an adjacent weaker neutral/rival city when ratio >= 1.10 (68 / 60 = 1.133)
+  ysAiCities.changsha.owner = 'neutral';
+  ysAiCities.changsha.troops = 60;
+  const ysAttackWeak = planAiAction(ysAiCities, 'yuanshu', null, 'wei', 'warlords_195', 'yuanshu');
+  assert.equal(ysAttackWeak?.type, 'attack');
+  if (ysAttackWeak?.type === 'attack') {
+    assert.equal(ysAttackWeak.toId, 'changsha');
+  }
+});
+
+test('195 Imperial Seal permanently transfers on holder elimination (player or AI) and stacks +10% def & +12 main-city growth with Luoyang', () => {
+  // 1. Player (Sun Ce) eliminates Yuan Shu -> inherits Imperial Seal (+10% def offsets Sun Ce -10% def cleanly!)
+  const cities = createInitialCities('warlords_195');
+  cities.chaisang.owner = 'yuanshu';
+  cities.chaisang.troops = 15;
+  cities.jianye.owner = 'sunce';
+  cities.jianye.troops = 120;
+
+  const killYuanShu = executeMarchOrTransport(cities, 'jianye', 'chaisang', 0.8, () => 0.5, {
+    playerFaction: 'sunce',
+    scenarioId: 'warlords_195',
+    imperialSealHolder: 'yuanshu',
+  });
+  assert.ok(killYuanShu?.battle?.attackerWon);
+  assert.equal(countTerritories(killYuanShu.cities).yuanshu, 0);
+
+  const playerSeal = resolveImperialSealInheritance(
+    'yuanshu',
+    'sunce',
+    'yuanshu',
+    killYuanShu.cities
+  );
+  assert.equal(playerSeal.transferred, true);
+  assert.equal(playerSeal.previousHolder, 'yuanshu');
+  assert.equal(playerSeal.nextSealHolder, 'sunce');
+  const modal = createImperialSealModal('yuanshu');
+  assert.equal(modal.type, 'imperial_seal');
+  assert.ok(modal.description.includes('방어 +10%'));
+  assert.ok(modal.description.includes('본진 병력 +12'));
+
+  // Victory +1 AP bonus still triggers when eliminating Yuan Shu
+  assert.equal(
+    isMajorEliminationReward('sunce', 'yuanshu', 'sunce', killYuanShu.cities),
+    true
+  );
+
+  // 2. Seal holder gets +10% defense in combat (Wei Luoyang: 1.0 + 0.10 + 0.10 = 1.20) & +12 main-city growth stacking with Luoyang +20
+  const weiLuoyang = { ...killYuanShu.cities.luoyang, owner: 'wei' as const, troops: 100 };
+  const combatWithSeal = resolveCombat('changan', 'sunce', 100, weiLuoyang, () => 0.5, {
+    playerFaction: 'wei',
+    scenarioId: 'warlords_195',
+    imperialSealHolder: 'wei',
+  });
+  // Wei base def 1.0 + Luoyang +0.10 + Imperial Seal +0.10 = 1.20 -> defensePower = 120
+  assert.ok(Math.abs(combatWithSeal.defensePower - 120) < 1e-6);
+
+  // Sun Ce with Imperial Seal on non-capital city: 0.90 + 0.10 = 1.00 defense!
+  const sunceCity = { ...killYuanShu.cities.jianye, owner: 'sunce' as const, troops: 100 };
+  const sunceSealDef = resolveCombat('hefei', 'wei', 100, sunceCity, () => 0.5, {
+    playerFaction: 'sunce',
+    scenarioId: 'warlords_195',
+    imperialSealHolder: 'sunce',
+  });
+  assert.ok(Math.abs(sunceSealDef.defensePower - 100) < 1e-6);
+
+  const growthCities = createInitialCities('warlords_195');
+  growthCities.luoyang.owner = 'wei';
+  growthCities.luoyang.troops = 90; // highest-troop Wei city AND Luoyang
+  growthCities.xuchang.owner = 'wei';
+  growthCities.xuchang.troops = 50;
+  const gStack = applyEndOfRoundGrowth(growthCities, 'warlords_195', 'wei');
+  assert.equal(gStack.imperialSealBonusCityId, 'luoyang');
+  assert.equal(gStack.imperialSealBonusHolder, 'wei');
+  // Luoyang gets +20 (imperial) + +12 (seal) = +32 -> 122
+  assert.equal(gStack.cities.luoyang.troops, 122);
+  assert.equal(gStack.cities.xuchang.troops, 50);
+
+  // 3. Re-inheritance chain: AI (yuanshao) holds seal, then Sun Ce eliminates yuanshao -> seal moves to sunce
+  const chainCities = createInitialCities('warlords_195');
+  for (const id of ALL_CITY_IDS) {
+    chainCities[id].owner = 'sunce';
+    chainCities[id].troops = 80;
+  }
+  chainCities.ye.owner = 'yuanshao';
+  chainCities.ye.troops = 10;
+  const sunceKill = executeMarchOrTransport(chainCities, 'xuchang', 'ye', 0.8, () => 0.5, {
+    playerFaction: 'wei',
+    scenarioId: 'warlords_195',
+    imperialSealHolder: 'yuanshao',
+  });
+  assert.ok(sunceKill?.battle?.attackerWon);
+  const reInherit = resolveImperialSealInheritance(
+    'yuanshao',
+    'sunce',
+    'yuanshao',
+    sunceKill.cities
+  );
+  assert.equal(reInherit.transferred, true);
+  assert.equal(reInherit.previousHolder, 'yuanshao');
+  assert.equal(reInherit.nextSealHolder, 'sunce');
+});
+
+test('Universal pioneer supply grants immediate +10 on neutral capture across all 4 scenarios for major lords only (excluded for all ambush factions), and 195 AI retains neutral priority', () => {
+  // 1. All 4 scenarios grant +10 pioneerBonus when any major lord captures a neutral city
+  for (const sid of [
+    'three_kingdoms',
+    'anti_dongzhuo',
+    'warlords_195',
+    'late_three_kingdoms',
+  ] as const) {
+    const scenario = getScenarioConfig(sid);
+    const majorLord = scenario.majorFactions[0];
+    const c = createInitialCities(sid);
+    c.xuchang.owner = majorLord;
+    c.xuchang.troops = 100;
+    c.xiangyang.owner = 'neutral';
+    c.xiangyang.troops = 25;
+    const capNeutral = executeMarchOrTransport(c, 'xuchang', 'xiangyang', 0.8, () => 0.5, {
+      playerFaction: majorLord,
+      scenarioId: sid,
+    });
+    assert.ok(capNeutral?.battle?.attackerWon, `${sid} major lord wins neutral capture`);
+    assert.equal(capNeutral.battle.pioneerBonus, 10, `${sid} major lord gets +10 pioneerBonus`);
+    const extraPlunder = majorLord === 'dongzhuo' ? 15 : 0;
+    assert.equal(
+      capNeutral.cities.xiangyang.troops,
+      capNeutral.battle.remainingTroops + extraPlunder + 10
+    );
+  }
+
+  // 2. All 4 ambush factions (lubu, yellow_turban, yuanshu, menghuo) do NOT receive pioneer supply
+  for (const ambush of ['lubu', 'yellow_turban', 'yuanshu', 'menghuo'] as const) {
+    const c = createInitialCities('warlords_195');
+    c.xuchang.owner = ambush;
+    c.xuchang.troops = 120;
+    c.xiangyang.owner = 'neutral';
+    c.xiangyang.troops = 20;
+    const capAmbush = executeMarchOrTransport(c, 'xuchang', 'xiangyang', 0.8, () => 0.5, {
+      playerFaction: 'wei',
+      scenarioId: 'warlords_195',
+    });
+    assert.ok(capAmbush?.battle?.attackerWon, `${ambush} wins neutral capture`);
+    assert.equal(capAmbush.battle.pioneerBonus, undefined, `${ambush} must not get pioneerBonus`);
+    assert.equal(capAmbush.cities.xiangyang.troops, capAmbush.battle.remainingTroops);
+  }
+
+  // 3. Non-neutral capture does NOT grant pioneerBonus
+  const enemyCap195 = createInitialCities('warlords_195');
+  enemyCap195.xuchang.troops = 100;
+  enemyCap195.ye.owner = 'yuanshao';
+  enemyCap195.ye.troops = 20;
+  const vsEnemy = executeMarchOrTransport(enemyCap195, 'xuchang', 'ye', 0.8, () => 0.5, {
+    playerFaction: 'wei',
+    scenarioId: 'warlords_195',
+  });
+  assert.ok(vsEnemy?.battle?.attackerWon);
+  assert.equal(vsEnemy.battle.pioneerBonus, undefined);
+
+  // 4. Major AI in warlords_195 prioritizes neutral expansion (-25 effective defender discount) over rival clash
+  const aiCities = createInitialCities('warlords_195');
+  aiCities.xuchang.troops = 100;
+  aiCities.ye.troops = 45;
+  aiCities.xiangyang.troops = 55;
+  aiCities.luoyang.owner = 'wei';
+  aiCities.xiapi.owner = 'sunce';
+  aiCities.xiapi.troops = 80;
+  aiCities.hefei.owner = 'sunce';
+  aiCities.hefei.troops = 80;
+  const pioneerPlan = planAiAction(aiCities, 'wei', null, 'sunce', 'warlords_195', null);
+  assert.equal(pioneerPlan?.type, 'attack');
+  if (pioneerPlan?.type === 'attack') {
+    assert.equal(pioneerPlan.toId, 'xiangyang');
+  }
+
+  // 5. When an adjacent target holds the Imperial Seal and is beatable, major AI still prioritizes hunting the seal holder
+  const sealHuntCities = createInitialCities('warlords_195');
+  sealHuntCities.hefei.owner = 'wei';
+  sealHuntCities.hefei.troops = 100;
+  sealHuntCities.xuchang.troops = 10;
+  sealHuntCities.chaisang.owner = 'yuanshu';
+  sealHuntCities.chaisang.troops = 55;
+  sealHuntCities.xiapi.owner = 'neutral';
+  sealHuntCities.xiapi.troops = 50;
+  const huntPlan = planAiAction(sealHuntCities, 'wei', null, 'sunce', 'warlords_195', 'yuanshu');
+  assert.equal(huntPlan?.type, 'attack');
+  if (huntPlan?.type === 'attack') {
+    assert.equal(huntPlan.toId, 'chaisang');
+  }
 });
 
 test('228 late_three_kingdoms scenario initializes 3 major factions (2 cities each: 70/55) + 9 neutral cities', () => {
@@ -703,6 +1093,10 @@ test('228 late_three_kingdoms scenario initializes 3 major factions (2 cities ea
   assert.equal(cfg.filterLabel, '삼국 명장전');
   assert.deepEqual(cfg.majorFactions, ['zhugeliang', 'simayi', 'luxun']);
   assert.equal(cfg.ambushFaction, 'menghuo');
+  assert.ok(cfg.description.includes('촉 승상 제갈량, 위 태위 사마의, 오 대도독 육손'));
+  assert.equal(FACTIONS.zhugeliang.traitName, '북벌');
+  assert.equal(FACTIONS.simayi.traitName, '낭고');
+  assert.equal(FACTIONS.luxun.traitName, '화계');
   assert.deepEqual(cfg.capitalCityIds, ['chengdu', 'xuchang', 'jianye']);
   assert.equal(cfg.capitalSupplyPerTurn, 15);
   assert.equal(cfg.capitalDefenseBonus, 0.1);
@@ -761,7 +1155,7 @@ test('228 late_three_kingdoms scenario initializes 3 major factions (2 cities ea
   assert.equal(simayiInit.selectedCityId, 'xuchang');
 });
 
-test('228 Zhuge Liang [목우] grants 0 AP on first allied transport per turn and +10% attack', () => {
+test('228 Zhuge Liang [북벌] grants 0 AP on first allied transport per turn and +10% attack', () => {
   assert.equal(getAttackMultiplier('zhugeliang'), 1.1);
   assert.equal(getDefenseMultiplier('zhugeliang', false), 1.0);
   assert.equal(getTransportApCost('zhugeliang', false), 0);
@@ -812,7 +1206,7 @@ test('228 Sima Yi [낭고] grants +15% defense and reduces attacker losses by 30
   assert.equal(simayiLoss.lossSaved, undefined);
 });
 
-test('228 Lu Xun [이릉] uses enhanced fire (-35%/-50% normal, -45%/-60% wind), +20% attack on fired city, and AI +10% defense', () => {
+test('228 Lu Xun [화계] uses enhanced fire (-35%/-50% normal, -45%/-60% wind), +20% attack on fired city, and AI +10% defense', () => {
   assert.equal(getFireApCost('luxun', 0), 1);
   assert.deepEqual(getFireDamageRange(0, 'luxun'), {
     minRate: 0.35,
@@ -1050,3 +1444,661 @@ test('Original 3 scenarios preserve single imperial capital Luoyang (+20/turn, +
     assert.ok(Math.abs(chengduDef.defensePower - 50) < 1e-6);
   }
 });
+
+test('190 anti_dongzhuo Yellow Turban final city defeat reserves yellowTurbanDefeatedBy and pendingYellowTurbanSurrender for player or AI', () => {
+  const initState = createInitialGameState('sunjian', 'playing', 'anti_dongzhuo');
+  assert.equal(initState.yellowTurbanDefeatedBy, null);
+  assert.equal(initState.pendingYellowTurbanSurrender, false);
+
+  // 1. Partial capture (1 of 2 Yellow Turban cities remains) must NOT trigger reservation yet
+  const partialCities = createInitialCities('anti_dongzhuo');
+  partialCities.changsha.owner = 'sunjian';
+  partialCities.changsha.troops = 100;
+  partialCities.jiangling.owner = 'yellow_turban';
+  partialCities.jiangling.troops = 15;
+  partialCities.xiangyang.owner = 'yellow_turban';
+  partialCities.xiangyang.troops = 40;
+
+  const firstCap = executeMarchOrTransport(partialCities, 'changsha', 'jiangling', 0.8, () => 0.5, {
+    playerFaction: 'sunjian',
+    scenarioId: 'anti_dongzhuo',
+  });
+  assert.ok(firstCap?.battle?.attackerWon);
+  const partialCheck = resolveYellowTurbanDefeat(
+    'anti_dongzhuo',
+    'sunjian',
+    'yellow_turban',
+    firstCap.cities,
+    null
+  );
+  assert.equal(partialCheck.defeatedNow, false);
+  assert.equal(partialCheck.yellowTurbanDefeatedBy, null);
+  assert.equal(partialCheck.pendingYellowTurbanSurrender, false);
+
+  // 2. Final Yellow Turban city capture by player sets yellowTurbanDefeatedBy & pendingYellowTurbanSurrender === true
+  const playerFinalCities = createInitialCities('anti_dongzhuo');
+  playerFinalCities.changsha.owner = 'sunjian';
+  playerFinalCities.changsha.troops = 120;
+  playerFinalCities.jiangling.owner = 'yellow_turban';
+  playerFinalCities.jiangling.troops = 15;
+
+  const playerFinish = executeMarchOrTransport(
+    playerFinalCities,
+    'changsha',
+    'jiangling',
+    0.8,
+    () => 0.5,
+    { playerFaction: 'sunjian', scenarioId: 'anti_dongzhuo' }
+  );
+  assert.ok(playerFinish?.battle?.attackerWon);
+  const playerRes = resolveYellowTurbanDefeat(
+    'anti_dongzhuo',
+    'sunjian',
+    'yellow_turban',
+    playerFinish.cities,
+    null
+  );
+  assert.equal(playerRes.defeatedNow, true);
+  assert.equal(playerRes.yellowTurbanDefeatedBy, 'sunjian');
+  assert.equal(playerRes.pendingYellowTurbanSurrender, true);
+  assert.equal(
+    formatYellowTurbanDefeatSurrenderLog('sunjian', 'sunjian'),
+    '🏆 황건적 토벌 완료! 다음 정기 이벤트 시 황건적 잔당이 투항하여 병력을 충원합니다.'
+  );
+  // Existing player +1 AP elimination bonus remains intact
+  assert.equal(
+    isMajorEliminationReward('sunjian', 'yellow_turban', 'sunjian', playerFinish.cities),
+    true
+  );
+
+  // 3. Final Yellow Turban city capture by AI major lord (dongzhuo) reserves for dongzhuo
+  const aiFinalCities = createInitialCities('anti_dongzhuo');
+  aiFinalCities.changan.owner = 'dongzhuo';
+  aiFinalCities.changan.troops = 120;
+  aiFinalCities.luoyang.owner = 'yellow_turban';
+  aiFinalCities.luoyang.troops = 15;
+
+  const aiFinish = executeMarchOrTransport(aiFinalCities, 'changan', 'luoyang', 0.8, () => 0.5, {
+    playerFaction: 'sunjian',
+    scenarioId: 'anti_dongzhuo',
+  });
+  assert.ok(aiFinish?.battle?.attackerWon);
+  const aiRes = resolveYellowTurbanDefeat(
+    'anti_dongzhuo',
+    'dongzhuo',
+    'yellow_turban',
+    aiFinish.cities,
+    null
+  );
+  assert.equal(aiRes.defeatedNow, true);
+  assert.equal(aiRes.yellowTurbanDefeatedBy, 'dongzhuo');
+  assert.equal(aiRes.pendingYellowTurbanSurrender, true);
+  assert.equal(
+    formatYellowTurbanDefeatSurrenderLog('dongzhuo', 'sunjian'),
+    '🏆 동탁이(가) 황건적을 토벌했습니다! 다음 정기 이벤트 시 황건적 잔당이 동탁에게 투항합니다.'
+  );
+});
+
+test('190 Yellow Turban surrender special event deterministically overrides next 3-turn event, grants +20 to all conqueror cities, and does not re-trigger', () => {
+  // 1. Player conqueror (sunjian) gets +20 across all owned cities, other factions unchanged
+  const cities = createInitialCities('anti_dongzhuo');
+  cities.changsha.owner = 'sunjian';
+  cities.changsha.troops = 60;
+  cities.chaisang.owner = 'sunjian';
+  cities.chaisang.troops = 45;
+  cities.kuaiji.owner = 'sunjian';
+  cities.kuaiji.troops = 30;
+  const dongzhuoBefore = cities.changan.troops;
+  const yuanshaoBefore = cities.ye.troops;
+
+  // Even when rng() would pick plague/harvest/etc., pendingYellowTurbanSurrender overrides deterministically
+  const ev = triggerThreeTurnEvent(cities, 'sunjian', () => 0.5, 'anti_dongzhuo', {
+    pendingYellowTurbanSurrender: true,
+    yellowTurbanDefeatedBy: 'sunjian',
+  });
+  assert.equal(ev.eventModal.type, 'yellow_turban_surrender');
+  assert.equal(ev.eventModal.title, '🏳️ 특별 이벤트: 황건적 잔당의 투항');
+  assert.equal(
+    ev.eventModal.description,
+    '황건적 토벌의 위세에 눌린 잔당들이 대거 항복해 귀순했습니다! 아군 모든 성지에 정예 귀순병 +20이 충원됩니다.'
+  );
+  assert.equal(ev.consumedYellowTurbanSurrender, true);
+  assert.equal(ev.cities.changsha.troops, 80);
+  assert.equal(ev.cities.chaisang.troops, 65);
+  assert.equal(ev.cities.kuaiji.troops, 50);
+  assert.equal(ev.cities.changan.troops, dongzhuoBefore);
+  assert.equal(ev.cities.ye.troops, yuanshaoBefore);
+  assert.deepEqual(ev.affectedCityIds?.sort(), ['chaisang', 'changsha', 'kuaiji']);
+
+  // 2. After consuming (pendingYellowTurbanSurrender = false), the following 3-turn cycle runs normal random event
+  const nextCycle = triggerThreeTurnEvent(ev.cities, 'sunjian', () => 0.0, 'anti_dongzhuo', {
+    pendingYellowTurbanSurrender: false,
+    yellowTurbanDefeatedBy: 'sunjian',
+  });
+  assert.equal(nextCycle.eventModal.type, 'harvest');
+  assert.equal(nextCycle.consumedYellowTurbanSurrender, undefined);
+
+  // 3. AI conqueror (yuanshao) copy & +20 troop boost across all AI-owned cities
+  const aiCities = createInitialCities('anti_dongzhuo');
+  aiCities.ye.troops = 70;
+  aiCities.beiping.troops = 55;
+  const aiEv = triggerThreeTurnEvent(aiCities, 'sunjian', () => 0.9, 'anti_dongzhuo', {
+    pendingYellowTurbanSurrender: true,
+    yellowTurbanDefeatedBy: 'yuanshao',
+  });
+  assert.equal(aiEv.eventModal.type, 'yellow_turban_surrender');
+  assert.equal(
+    aiEv.eventModal.description,
+    '황건적을 토벌한 원소의 세력에 황건적 잔당들이 대거 항복했습니다! 원소의 모든 성지에 병력 +20이 충원됩니다.'
+  );
+  assert.equal(aiEv.cities.ye.troops, 90);
+  assert.equal(aiEv.cities.beiping.troops, 75);
+  assert.equal(aiEv.cities.changsha.troops, aiCities.changsha.troops);
+});
+
+test('190 Yellow Turban surrender safely falls back to normal event without error if conqueror was eliminated beforehand', () => {
+  const cities = createInitialCities('anti_dongzhuo');
+  // Eliminate yuanshao completely (0 cities)
+  cities.ye.owner = 'dongzhuo';
+  cities.beiping.owner = 'dongzhuo';
+  assert.equal(countTerritories(cities).yuanshao, 0);
+
+  const fallbackEv = triggerThreeTurnEvent(cities, 'sunjian', () => 0.25, 'anti_dongzhuo', {
+    pendingYellowTurbanSurrender: true,
+    yellowTurbanDefeatedBy: 'yuanshao',
+  });
+  // roll = floor(0.25 * 5) = 1 -> southeast_wind normal event, and pending flag is consumed
+  assert.equal(fallbackEv.eventModal.type, 'southeast_wind');
+  assert.equal(fallbackEv.consumedYellowTurbanSurrender, true);
+  assert.equal(fallbackEv.bonusAp, 1);
+});
+
+test('getHallOfFameFactionLabel covers all 4 scenarios, all factions, and legacy empty scenarioId', () => {
+  // 208 three_kingdoms + legacy empty/null/undefined
+  assert.equal(getHallOfFameFactionLabel('wei', 'three_kingdoms'), '위(조조)');
+  assert.equal(getHallOfFameFactionLabel('shu', 'three_kingdoms'), '촉(유비)');
+  assert.equal(getHallOfFameFactionLabel('wu', 'three_kingdoms'), '오(손권)');
+  assert.equal(getHallOfFameFactionLabel('wei', undefined), '위(조조)');
+  assert.equal(getHallOfFameFactionLabel('wei', null), '위(조조)');
+  assert.equal(getHallOfFameFactionLabel('wei', ''), '위(조조)');
+
+  // 228 late_three_kingdoms
+  assert.equal(getHallOfFameFactionLabel('simayi', 'late_three_kingdoms'), '위(사마의)');
+  assert.equal(getHallOfFameFactionLabel('zhugeliang', 'late_three_kingdoms'), '촉(제갈량)');
+  assert.equal(getHallOfFameFactionLabel('luxun', 'late_three_kingdoms'), '오(육손)');
+
+  // 195 warlords_195
+  assert.equal(getHallOfFameFactionLabel('wei', 'warlords_195'), '조조군');
+  assert.equal(getHallOfFameFactionLabel('yuanshao', 'warlords_195'), '원소군');
+  assert.equal(getHallOfFameFactionLabel('sunce', 'warlords_195'), '손책군');
+
+  // 190 anti_dongzhuo
+  assert.equal(getHallOfFameFactionLabel('dongzhuo', 'anti_dongzhuo'), '동탁군');
+  assert.equal(getHallOfFameFactionLabel('yuanshao', 'anti_dongzhuo'), '원소군');
+  assert.equal(getHallOfFameFactionLabel('sunjian', 'anti_dongzhuo'), '손견군');
+});
+
+test('getScenarioFactionLabel and warlords_195 engine logs render wei as 조조군 while preserving 위 (조조) in three_kingdoms', () => {
+  // 1) Scenario label helpers
+  assert.equal(getScenarioFactionLabel('wei', 'warlords_195'), '조조군');
+  assert.equal(getScenarioFactionShortLabel('wei', 'warlords_195'), '조조군');
+  assert.equal(getScenarioFactionLabel('wei', 'three_kingdoms'), '위 (조조)');
+  assert.equal(getScenarioFactionShortLabel('wei', 'three_kingdoms'), '위');
+  assert.equal(getScenarioFactionLabel('shu', 'three_kingdoms'), '촉 (유비)');
+  assert.equal(getScenarioFactionLabel('wu', 'three_kingdoms'), '오 (손권)');
+
+  // 2) Initial chronicle log
+  const state195 = createInitialGameState('wei', 'playing', 'warlords_195');
+  assert.ok(state195.chronicle[0].text.includes('조조군'));
+  assert.ok(!state195.chronicle[0].text.includes('위 (조조)'));
+
+  const state208 = createInitialGameState('wei', 'playing', 'three_kingdoms');
+  assert.ok(state208.chronicle[0].text.includes('위 (조조)'));
+
+  // 3) Elimination reward & Imperial Seal modal in 195 vs 208
+  assert.equal(
+    formatEliminationRewardMessage('wei', 'warlords_195'),
+    '🏆 조조군 멸망! 다음 턴 행동력 +1 획득!'
+  );
+  assert.equal(
+    formatEliminationRewardMessage('wei', 'three_kingdoms'),
+    '🏆 조조(위) 멸망! 다음 턴 행동력 +1 획득!'
+  );
+  const seal195Modal = createImperialSealModal('wei', 'warlords_195');
+  assert.ok(seal195Modal.subtitle.includes('조조군'));
+  assert.ok(!seal195Modal.subtitle.includes('위 (조조)'));
+
+  // 4) Harvest & Infighting 3-turn events in 195 never leak 위 for wei
+  const harvest195 = triggerThreeTurnEvent(state195.cities, 'wei', () => 0.0, 'warlords_195');
+  assert.ok(harvest195.eventModal.effectSummary.includes('조조군'));
+  assert.ok(!harvest195.eventModal.effectSummary.includes('원소·위·'));
+
+  const infightingCities = createInitialCities('warlords_195');
+  infightingCities.xuchang.troops = 200; // make wei strongest enemy for sunce
+  const infighting195 = triggerThreeTurnEvent(infightingCities, 'sunce', () => 0.9, 'warlords_195');
+  assert.equal(infighting195.eventModal.type, 'warlord_infighting');
+  assert.ok(infighting195.eventModal.subtitle.includes('조조군'));
+  assert.ok(infighting195.eventModal.description.includes('조조군'));
+  assert.ok(infighting195.eventModal.effectSummary.includes('(조조군)'));
+  assert.ok(!infighting195.eventModal.description.includes('위 (조조)'));
+});
+
+test('LobbyScreen renders 조조군 (조조) card title and {ruler} 세력으로 출정하기 CTA in warlords_195 without altering other labels', () => {
+  // 195 warlords_195 lobby card titles match uniform "세력군 (군주)" pattern
+  assert.equal(getLobbyFactionCardTitle('wei', 'warlords_195'), '조조군 (조조)');
+  assert.equal(getLobbyFactionCardTitle('yuanshao', 'warlords_195'), '원소군 (원소)');
+  assert.equal(getLobbyFactionCardTitle('sunce', 'warlords_195'), '손책군 (손책)');
+
+  // 208, 190, 228 lobby card titles remain untouched
+  assert.equal(getLobbyFactionCardTitle('wei', 'three_kingdoms'), '위 (조조)');
+  assert.equal(getLobbyFactionCardTitle('shu', 'three_kingdoms'), '촉 (유비)');
+  assert.equal(getLobbyFactionCardTitle('wu', 'three_kingdoms'), '오 (손권)');
+  assert.equal(getLobbyFactionCardTitle('dongzhuo', 'anti_dongzhuo'), '동탁군 (동탁)');
+  assert.equal(getLobbyFactionCardTitle('simayi', 'late_three_kingdoms'), '위 (사마의)');
+
+  // In-game and Hall of Fame labels for wei in warlords_195 remain 조조군
+  assert.equal(getScenarioFactionLabel('wei', 'warlords_195'), '조조군');
+  assert.equal(getScenarioFactionShortLabel('wei', 'warlords_195'), '조조군');
+  assert.equal(getHallOfFameFactionLabel('wei', 'warlords_195'), '조조군');
+
+  // Lobby start CTA uses uniform "{군주명} 세력으로 출정하기" for every major faction
+  assert.equal(getLobbyStartButtonLabel('wei'), '조조 세력으로 출정하기');
+  assert.equal(getLobbyStartButtonLabel('yuanshao'), '원소 세력으로 출정하기');
+  assert.equal(getLobbyStartButtonLabel('sunce'), '손책 세력으로 출정하기');
+  assert.equal(getLobbyStartButtonLabel('shu'), '유비 세력으로 출정하기');
+  assert.equal(getLobbyStartButtonLabel('wu'), '손권 세력으로 출정하기');
+  assert.equal(getLobbyStartButtonLabel('dongzhuo'), '동탁 세력으로 출정하기');
+  assert.equal(getLobbyStartButtonLabel('sunjian'), '손견 세력으로 출정하기');
+  assert.equal(getLobbyStartButtonLabel('zhugeliang'), '제갈량 세력으로 출정하기');
+  assert.equal(getLobbyStartButtonLabel('simayi'), '사마의 세력으로 출정하기');
+  assert.equal(getLobbyStartButtonLabel('luxun'), '육손 세력으로 출정하기');
+});
+
+test('208 Lu Bu defeat grants [적토·화극] (+15% atk), avoids Lu Bu double-counting, applies to combat & forecast, and re-inherits on elimination', () => {
+  // 1) Initial game state has null holder
+  const initial = createInitialGameState('shu', 'playing', 'three_kingdoms');
+  assert.equal(initial.redHareHalberdHolder, null);
+
+  // 2) Lu Bu spawn sets redHareHalberdHolder = 'lubu', yielding exact 1.35x total attack (1.20 base + 0.15 halberd)
+  const spawnCities = createInitialCities('three_kingdoms');
+  const shuCities: CityId[] = [
+    'chengdu',
+    'hanzhong',
+    'jiangling',
+    'changan',
+    'xiangyang',
+    'changsha',
+    'luoyang',
+    'ye',
+  ];
+  for (const id of shuCities) {
+    spawnCities[id].owner = 'shu';
+    spawnCities[id].troops = 80;
+  }
+  const spawned = checkAmbushAppearance(
+    spawnCities,
+    5,
+    false,
+    'shu',
+    'three_kingdoms',
+    () => 0.0
+  );
+  assert.equal(spawned.triggered, true);
+  assert.equal(spawned.redHareHalberdHolder, 'lubu');
+  assert.equal(FACTIONS.lubu.attackMult, 1.2);
+  assert.equal(getAttackMultiplier('lubu', { hasRedHareHalberd: true }), 1.35);
+  assert.equal(FACTIONS.lubu.defenseMult, 1.1);
+  assert.equal(FACTIONS.lubu.recruitMult, 1.15);
+
+  // Lu Bu combat power with redHareHalberdHolder: 'lubu' uses 1.35x (NOT 1.50x)
+  const lubuDuelCities = createInitialCities('three_kingdoms');
+  lubuDuelCities.hanzhong.owner = 'neutral';
+  lubuDuelCities.hanzhong.troops = 50;
+  const lubuBattle = resolveCombat(
+    'chengdu',
+    'lubu',
+    100,
+    lubuDuelCities.hanzhong,
+    () => 0.5,
+    { redHareHalberdHolder: 'lubu' }
+  );
+  assert.ok(Math.abs(lubuBattle.attackPower - 135) < 1e-6);
+
+  // 3) Partial capture (Lu Bu still owns 1 city) does NOT transfer [적토·화극]
+  const partialCities = createInitialCities('three_kingdoms');
+  partialCities.hanzhong.owner = 'lubu';
+  partialCities.hanzhong.troops = 20;
+  partialCities.changan.owner = 'lubu';
+  partialCities.changan.troops = 50;
+  partialCities.chengdu.owner = 'shu';
+  partialCities.chengdu.troops = 140;
+  const partialRes = executeMarchOrTransport(
+    partialCities,
+    'chengdu',
+    'hanzhong',
+    0.8,
+    () => 0.5,
+    { redHareHalberdHolder: 'lubu' }
+  );
+  assert.ok(partialRes?.battle?.attackerWon);
+  const partialInherit = resolveRedHareHalberdInheritance('lubu', 'shu', 'lubu', partialRes.cities);
+  assert.equal(partialInherit.transferred, false);
+  assert.equal(partialInherit.nextHolder, 'lubu');
+
+  // 4) Eliminating Lu Bu's last city transfers [적토·화극] to player ('shu') & preserves +1 AP victory bonus
+  const elimCities = createInitialCities('three_kingdoms');
+  elimCities.hanzhong.owner = 'lubu';
+  elimCities.hanzhong.troops = 20;
+  elimCities.chengdu.owner = 'shu';
+  elimCities.chengdu.troops = 140;
+  const elimRes = executeMarchOrTransport(elimCities, 'chengdu', 'hanzhong', 0.8, () => 0.5, {
+    redHareHalberdHolder: 'lubu',
+  });
+  assert.ok(elimRes?.battle?.attackerWon);
+  assert.equal(isMajorEliminationReward('shu', 'lubu', 'shu', elimRes.cities), true);
+  const shuInherit = resolveRedHareHalberdInheritance('lubu', 'shu', 'lubu', elimRes.cities);
+  assert.equal(shuInherit.transferred, true);
+  assert.equal(shuInherit.previousHolder, 'lubu');
+  assert.equal(shuInherit.nextHolder, 'shu');
+
+  const modal = createRedHareHalberdModal('lubu', 'three_kingdoms');
+  assert.equal(modal.type, 'red_hare_halberd');
+  assert.equal(
+    modal.description,
+    '🐎 적토마·방천화극 획득! [적토·화극] 공격력 +15% 영구 보너스를 얻었습니다!'
+  );
+
+  // 5) +15% attack bonus applies to both resolveCombat AND getExpectedPowerRatio / getCombatForecast
+  const testCities = createInitialCities('three_kingdoms');
+  testCities.chengdu.owner = 'shu';
+  testCities.chengdu.troops = 125; // sends 100 at 80%
+  testCities.hanzhong.owner = 'neutral';
+  testCities.hanzhong.troops = 95; // 100/95 = 1.052 (박빙) vs 115/95 = 1.210 (우세)!
+
+  const ratioWithout = getExpectedPowerRatio('shu', 100, testCities.hanzhong);
+  const ratioWith = getExpectedPowerRatio('shu', 100, testCities.hanzhong, {
+    redHareHalberdHolder: 'shu',
+  });
+  assert.ok(Math.abs(ratioWithout - 100 / 95) < 1e-6);
+  assert.ok(Math.abs(ratioWith - 115 / 95) < 1e-6);
+  assert.equal(getCombatForecast(testCities.chengdu, testCities.hanzhong, 0.8), '박빙');
+  assert.equal(
+    getCombatForecast(testCities.chengdu, testCities.hanzhong, 0.8, {
+      redHareHalberdHolder: 'shu',
+    }),
+    '우세'
+  );
+
+  // Wei (base 1.15) with [적토·화극] reaches 1.30x attack power
+  const weiBattle = resolveCombat('xuchang', 'wei', 100, testCities.hanzhong, () => 0.5, {
+    redHareHalberdHolder: 'wei',
+  });
+  assert.ok(Math.abs(weiBattle.attackPower - 130) < 1e-6);
+
+  // 6) AI inheritance & re-inheritance: AI 'wei' kills Lu Bu -> gets item, then 'wu' eliminates 'wei' -> re-inherits!
+  const aiCities = createInitialCities('three_kingdoms');
+  aiCities.xuchang.owner = 'wei';
+  aiCities.xuchang.troops = 100;
+  aiCities.xiapi.owner = 'wu'; // leave Wei with only xuchang
+  aiCities.hefei.owner = 'wu';
+  aiCities.hefei.troops = 180;
+  aiCities.luoyang.owner = 'lubu';
+  aiCities.luoyang.troops = 15;
+
+  const weiKillsLuBu = executeMarchOrTransport(aiCities, 'xuchang', 'luoyang', 0.8, () => 0.5, {
+    redHareHalberdHolder: 'lubu',
+  });
+  assert.ok(weiKillsLuBu?.battle?.attackerWon);
+  const weiInherit = resolveRedHareHalberdInheritance(
+    'lubu',
+    'wei',
+    'lubu',
+    weiKillsLuBu.cities
+  );
+  assert.equal(weiInherit.transferred, true);
+  assert.equal(weiInherit.nextHolder, 'wei');
+  assert.equal(
+    formatRedHareHalberdAiLog('wei', 'lubu', 'three_kingdoms'),
+    '🐎 [적토·화극] 조조이(가) 여포군을(를) 토벌하고 적토마와 방천화극을 손에 넣었습니다!'
+  );
+
+  // Now wipe out Wei's remaining cities (xuchang & luoyang) so Wu eliminates Wei
+  const reInheritCities = weiKillsLuBu.cities;
+  reInheritCities.luoyang.owner = 'wu'; // Wei now only has xuchang
+  reInheritCities.xuchang.troops = 15;
+  const wuKillsWei = executeMarchOrTransport(
+    reInheritCities,
+    'hefei',
+    'xuchang',
+    0.8,
+    () => 0.5,
+    { redHareHalberdHolder: 'wei' }
+  );
+  assert.ok(wuKillsWei?.battle?.attackerWon);
+  const wuReInherit = resolveRedHareHalberdInheritance(
+    'wei',
+    'wu',
+    'wei',
+    wuKillsWei.cities
+  );
+  assert.equal(wuReInherit.transferred, true);
+  assert.equal(wuReInherit.previousHolder, 'wei');
+  assert.equal(wuReInherit.nextHolder, 'wu');
+  assert.equal(
+    formatRedHareHalberdAiLog('wu', 'wei', 'three_kingdoms'),
+    '🐎 [적토·화극] 손권이(가) 위 (조조)을(를) 토벌하고 적토마와 방천화극을 손에 넣었습니다!'
+  );
+});
+
+test('228 Meng Huo defeat unlocks [대화계] (100% guaranteed Great Fire), preserves Lu Xun -50%/-60%, and never re-inherits', () => {
+  // 1) Initial state starts with null
+  const initial = createInitialGameState('zhugeliang', 'playing', 'late_three_kingdoms');
+  assert.equal(initial.guaranteedGreatFireFaction, null);
+
+  // 2) Eliminating Meng Huo in late_three_kingdoms grants mastery to zhugeliang/simayi/luxun
+  const cities = createInitialCities('late_three_kingdoms');
+  cities.chengdu.owner = 'zhugeliang';
+  cities.chengdu.troops = 150;
+  cities.jiangling.owner = 'menghuo';
+  cities.jiangling.troops = 15;
+
+  const win = executeMarchOrTransport(cities, 'chengdu', 'jiangling', 0.8, () => 0.5, {
+    scenarioId: 'late_three_kingdoms',
+  });
+  assert.ok(win?.battle?.attackerWon);
+  assert.equal(isMajorEliminationReward('zhugeliang', 'menghuo', 'zhugeliang', win.cities), true);
+
+  const mastery = resolveMengHuoDefeatMastery(
+    'late_three_kingdoms',
+    'zhugeliang',
+    'menghuo',
+    win.cities,
+    null
+  );
+  assert.equal(mastery.acquiredNow, true);
+  assert.equal(mastery.nextMasteryFaction, 'zhugeliang');
+
+  // Exact player modal & AI log text
+  const modal = createGreatFireMasteryModal();
+  assert.equal(modal.type, 'great_fire_mastery');
+  assert.equal(
+    modal.description,
+    '🔥 화공 극의 습득! 등갑군을 불태운 경험으로 [대화계]를 깨우쳤습니다! 이후 모든 화공이 100% 대화재로 발동합니다!'
+  );
+  assert.equal(
+    formatGreatFireMasteryAiLog('simayi'),
+    '🔥 [대화계] 사마의이(가) 남만군 맹획을 토벌하고 화공의 극의를 깨우쳤습니다!'
+  );
+
+  // 3) Never transfers if the mastery holder is later eliminated
+  const simayiEliminatesZhuge = createInitialCities('late_three_kingdoms');
+  for (const id of ALL_CITY_IDS) {
+    if (simayiEliminatesZhuge[id].owner === 'zhugeliang') {
+      simayiEliminatesZhuge[id].owner = 'simayi';
+    }
+  }
+  const noTransfer = resolveMengHuoDefeatMastery(
+    'late_three_kingdoms',
+    'simayi',
+    'zhugeliang',
+    simayiEliminatesZhuge,
+    'zhugeliang'
+  );
+  assert.equal(noTransfer.acquiredNow, false);
+  assert.equal(noTransfer.nextMasteryFaction, 'zhugeliang');
+
+  // 4) Non-late_three_kingdoms scenario never grants [대화계]
+  const wrongScenario = resolveMengHuoDefeatMastery(
+    'three_kingdoms',
+    'zhugeliang',
+    'menghuo',
+    win.cities,
+    null
+  );
+  assert.equal(wrongScenario.acquiredNow, false);
+  assert.equal(wrongScenario.nextMasteryFaction, null);
+
+  // 5) rollFireOutcome & executeFireAttack deterministically produce 'great' across rng 0.0 / 0.5 / 0.99
+  const rngSamples = [0.0, 0.5, 0.99];
+
+  // Zhuge Liang & Sima Yi: normal turn 45%, Southeast Wind 55%
+  for (const strategist of ['zhugeliang', 'simayi'] as const) {
+    assert.deepEqual(getFireDamageRange(0, strategist, true), {
+      minRate: 0.45,
+      maxRate: 0.45,
+      minPct: 45,
+      maxPct: 45,
+    });
+    assert.deepEqual(getFireDamageRange(0.1, strategist, true), {
+      minRate: 0.55,
+      maxRate: 0.55,
+      minPct: 55,
+      maxPct: 55,
+    });
+    for (const r of rngSamples) {
+      assert.deepEqual(rollFireOutcome(0, () => r, strategist, true), {
+        grade: 'great',
+        lossRate: 0.45,
+      });
+      assert.deepEqual(rollFireOutcome(0.1, () => r, strategist, true), {
+        grade: 'great',
+        lossRate: 0.55,
+      });
+    }
+  }
+
+  // Lu Xun [화계]: normal turn 50%, Southeast Wind 60%
+  assert.deepEqual(getFireDamageRange(0, 'luxun', true), {
+    minRate: 0.5,
+    maxRate: 0.5,
+    minPct: 50,
+    maxPct: 50,
+  });
+  assert.deepEqual(getFireDamageRange(0.1, 'luxun', true), {
+    minRate: 0.6,
+    maxRate: 0.6,
+    minPct: 60,
+    maxPct: 60,
+  });
+  for (const r of rngSamples) {
+    assert.deepEqual(rollFireOutcome(0, () => r, 'luxun', true), {
+      grade: 'great',
+      lossRate: 0.5,
+    });
+    assert.deepEqual(rollFireOutcome(0.1, () => r, 'luxun', true), {
+      grade: 'great',
+      lossRate: 0.6,
+    });
+  }
+
+  // executeFireAttack end-to-end verification (100 troops target)
+  const fireCities = createInitialCities('late_three_kingdoms');
+  fireCities.chengdu.owner = 'zhugeliang';
+  fireCities.jiangling.owner = 'neutral';
+  fireCities.jiangling.troops = 100;
+  for (const r of rngSamples) {
+    const zhugeNormal = executeFireAttack(
+      fireCities,
+      'chengdu',
+      'jiangling',
+      0,
+      () => r,
+      'zhugeliang'
+    );
+    assert.ok(zhugeNormal);
+    assert.equal(zhugeNormal.grade, 'great');
+    assert.equal(zhugeNormal.lossRate, 0.45);
+    assert.equal(zhugeNormal.troopsLost, 45);
+    assert.equal(zhugeNormal.cities.jiangling.troops, 55);
+
+    const zhugeWind = executeFireAttack(
+      fireCities,
+      'chengdu',
+      'jiangling',
+      0.1,
+      () => r,
+      'zhugeliang'
+    );
+    assert.ok(zhugeWind);
+    assert.equal(zhugeWind.grade, 'great');
+    assert.equal(zhugeWind.lossRate, 0.55);
+    assert.equal(zhugeWind.troopsLost, 55);
+  }
+
+  // Lu Xun executeFireAttack + fired-city +20% attack bonus preserved
+  fireCities.jianye.owner = 'luxun';
+  fireCities.hefei.owner = 'neutral';
+  fireCities.hefei.troops = 100;
+  for (const r of rngSamples) {
+    const luxunNormal = executeFireAttack(fireCities, 'jianye', 'hefei', 0, () => r, 'luxun');
+    assert.ok(luxunNormal);
+    assert.equal(luxunNormal.grade, 'great');
+    assert.equal(luxunNormal.lossRate, 0.5);
+    assert.equal(luxunNormal.troopsLost, 50);
+
+    const luxunWind = executeFireAttack(fireCities, 'jianye', 'hefei', 0.1, () => r, 'luxun');
+    assert.ok(luxunWind);
+    assert.equal(luxunWind.grade, 'great');
+    assert.equal(luxunWind.lossRate, 0.6);
+    assert.equal(luxunWind.troopsLost, 60);
+  }
+  assert.equal(getAttackMultiplier('luxun', { targetFiredThisTurn: true }), 1.2);
+
+  // Non-holder faction still rolls normal rules even if another faction holds [대화계]
+  const nonHolderFire = executeFireAttack(
+    fireCities,
+    'chengdu',
+    'jiangling',
+    0,
+    () => 0.1,
+    'luxun'
+  );
+  assert.ok(nonHolderFire);
+  assert.equal(nonHolderFire.grade, 'minor');
+  assert.equal(nonHolderFire.lossRate, 0.2);
+
+  // Southeast Wind 3-turn event copy reflects guaranteed damage when player holds [대화계]
+  const windEvZhuge = triggerThreeTurnEvent(
+    fireCities,
+    'zhugeliang',
+    () => 0.25,
+    'late_three_kingdoms',
+    { guaranteedGreatFireFaction: 'zhugeliang' }
+  );
+  assert.equal(windEvZhuge.eventModal.type, 'southeast_wind');
+  assert.ok(windEvZhuge.eventModal.effectSummary.includes('-55% 확정!'));
+
+  const windEvLuxun = triggerThreeTurnEvent(
+    fireCities,
+    'luxun',
+    () => 0.25,
+    'late_three_kingdoms',
+    { guaranteedGreatFireFaction: 'luxun' }
+  );
+  assert.equal(windEvLuxun.eventModal.type, 'southeast_wind');
+  assert.ok(windEvLuxun.eventModal.effectSummary.includes('-60% 확정!'));
+});
+
+
+
+

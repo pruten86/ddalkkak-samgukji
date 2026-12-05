@@ -70,7 +70,7 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
     tabLabel: '195 군웅할거',
     filterLabel: '군웅할거',
     description:
-      '하북의 원소, 중원의 조조, 강동의 소패왕 손책이 동부 전선에서 맞붙는다. 서쪽 대륙을 먼저 선점하라.',
+      '하북의 원소, 중원의 조조, 강동의 소패왕 손책이 동부 전선에서 맞붙는다. 폐허가 된 황성 낙양(초기 병력 40)과 서쪽 중립 지역 성지를 먼저 선점하라.',
     majorFactions: ['yuanshao', 'wei', 'sunce'],
     defaultFaction: 'wei',
     ambushFaction: 'yuanshu',
@@ -84,9 +84,13 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
       ye: { owner: 'yuanshao', troops: 70 },
       beiping: { owner: 'yuanshao', troops: 55 },
       xuchang: { owner: 'wei', troops: 70 },
-      xiapi: { owner: 'wei', troops: 55 },
+      hefei: { owner: 'wei', troops: 55 },
       jianye: { owner: 'sunce', troops: 70 },
       kuaiji: { owner: 'sunce', troops: 55 },
+    },
+    neutralTroopOverrides: {
+      xiapi: 50,
+      luoyang: 40,
     },
   },
   late_three_kingdoms: {
@@ -96,7 +100,7 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
     tabLabel: '228 삼국 명장전',
     filterLabel: '삼국 명장전',
     description:
-      '촉 승상 제갈량, 위 대도독 사마의, 오 대도독 육손. 삼국을 짊어진 세 천재 지략가가 천하의 명운을 걸고 격돌한다.',
+      '촉 승상 제갈량, 위 태위 사마의, 오 대도독 육손. 삼국을 짊어진 세 천재 지략가가 천하의 명운을 걸고 격돌한다.',
     majorFactions: ['zhugeliang', 'simayi', 'luxun'],
     defaultFaction: 'zhugeliang',
     ambushFaction: 'menghuo',

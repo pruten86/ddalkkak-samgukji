@@ -1,5 +1,5 @@
 import { Flame, Shield, Swords, Users } from 'lucide-react';
-import { FACTIONS } from '../game/data';
+import { FACTIONS, getScenarioFactionLabel } from '../game/data';
 import {
   canUseFireAttack,
   canUseFreeTransport,
@@ -33,6 +33,9 @@ interface CommandPanelProps {
   maxFireUsesThisTurn: number;
   fireBonusRateThisTurn: number;
   freeTransportUsedThisTurn: boolean;
+  imperialSealHolder?: FactionId | null;
+  redHareHalberdHolder?: FactionId | null;
+  guaranteedGreatFireFaction?: FactionId | null;
   isAiTurn: boolean;
   activeAiFaction: FactionId | null;
   chronicle: ChronicleEntry[];
@@ -62,6 +65,9 @@ export function CommandPanel({
   maxFireUsesThisTurn,
   fireBonusRateThisTurn,
   freeTransportUsedThisTurn,
+  imperialSealHolder = null,
+  redHareHalberdHolder = null,
+  guaranteedGreatFireFaction = null,
   isAiTurn,
   activeAiFaction,
   chronicle,
@@ -77,6 +83,16 @@ export function CommandPanel({
   const isSelectedCapital = selectedCity
     ? scenario.capitalCityIds.includes(selectedCity.id)
     : false;
+  const selectedHasImperialSeal = Boolean(
+    selectedCity && imperialSealHolder && selectedCity.owner === imperialSealHolder
+  );
+  const selectedHasRedHare = Boolean(
+    selectedCity && redHareHalberdHolder && selectedCity.owner === redHareHalberdHolder
+  );
+  const selectedHasGreatFire = Boolean(
+    selectedCity && guaranteedGreatFireFaction && selectedCity.owner === guaranteedGreatFireFaction
+  );
+  const playerHasGreatFire = guaranteedGreatFireFaction === playerFaction;
   const capitalDefensePct = Math.round(scenario.capitalDefenseBonus * 100);
   const isPlayerCity = selectedCity?.owner === playerFaction;
   const canAct = !isAiTurn && ap > 0 && isPlayerCity;
@@ -105,8 +121,10 @@ export function CommandPanel({
       : false;
   const fireCost = getFireApCost(playerFaction, fireUsesThisTurn);
   const remainingFireUses = Math.max(0, maxFireUsesThisTurn - fireUsesThisTurn);
-  const fireRange = getFireDamageRange(fireBonusRateThisTurn, playerFaction);
-  const fireRangeText = `-${fireRange.minPct}~${fireRange.maxPct}%`;
+  const fireRange = getFireDamageRange(fireBonusRateThisTurn, playerFaction, playerHasGreatFire);
+  const fireRangeText = playerHasGreatFire
+    ? `-${fireRange.maxPct}% 확정!`
+    : `-${fireRange.minPct}~${fireRange.maxPct}%`;
   const isFreeFireAvailable = remainingFireUses > 0 && fireCost === 0;
   const canFire =
     !isAiTurn &&
@@ -146,7 +164,9 @@ export function CommandPanel({
               </span>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#635542]">
-              <span>{selectedFactionInfo.name}</span>
+              <span data-testid="selected-city-owner">
+                {getScenarioFactionLabel(selectedCity.owner, scenarioId)}
+              </span>
               <span aria-hidden="true">·</span>
               <span>
                 [{selectedFactionInfo.traitName}] {selectedFactionInfo.traitSummary}
@@ -162,9 +182,43 @@ export function CommandPanel({
                   : `황성 특전: 매 턴 +${scenario.capitalSupplyPerTurn} 병력 · 낙양 수성 방어력 +${capitalDefensePct}%`}
               </p>
             )}
+            {selectedHasImperialSeal && (
+              <p
+                data-testid="selected-city-seal-perk"
+                className="mt-1.5 rounded border border-[#d6b254] bg-[#fbf0cc] px-2 py-1 text-xs font-bold text-[#6e4c05]"
+              >
+                👑 [옥새] 보유: 성지 방어력 +10% · 매 턴 본진 병력 +12 자동 충원
+              </p>
+            )}
+            {selectedHasRedHare && (
+              <p
+                data-testid="selected-city-halberd-perk"
+                className="mt-1.5 rounded border border-[#c85a4a] bg-[#fae8e2] px-2 py-1 text-xs font-bold text-[#7d1810]"
+              >
+                🐎 [적토·화극] 보유: 모든 공격 전투력 +15% 영구 보너스
+              </p>
+            )}
+            {selectedHasGreatFire && (
+              <p
+                data-testid="selected-city-greatfire-perk"
+                className="mt-1.5 rounded border border-[#d96b27] bg-[#fdebd8] px-2 py-1 text-xs font-bold text-[#9a230b]"
+              >
+                🔥 [대화계] 각성: 모든 화공 100% 대화재 발동
+              </p>
+            )}
+            {selectedCity.owner === 'neutral' && (
+              <p
+                data-testid="selected-city-neutral-pioneer"
+                className="mt-1.5 inline-flex items-center rounded border border-[#cbb487] bg-[#f4e8ce] px-2 py-1 text-xs font-bold text-[#5e3f10] break-keep"
+              >
+                🚩 중립 지역 성지 · 점령 시 개척 보급 +10
+              </p>
+            )}
             {!isPlayerCity && (
-              <p className="mt-1.5 text-xs text-[#7c5c32]">
-                적·중립 성지입니다. 아군 성지를 선택한 뒤 출진이나 화공을 실행하세요.
+              <p className="mt-1.5 text-xs text-[#7c5c32] break-keep">
+                {selectedCity.owner === 'neutral'
+                  ? '아군 성지를 선택한 뒤 출진이나 화공으로 공략하세요.'
+                  : '적 성지입니다. 아군 성지를 선택한 뒤 출진이나 화공을 실행하세요.'}
               </p>
             )}
           </div>
@@ -267,7 +321,7 @@ export function CommandPanel({
           className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-md border px-1.5 py-2 text-center transition-colors disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] ${
             commandMode === 'fire'
               ? 'border-[#b5382a] bg-[#b5382a] text-white'
-              : isFreeFireAvailable && canFire
+              : (isFreeFireAvailable || playerHasGreatFire) && canFire
                 ? 'border-[#c94a16] bg-[#fbeee3] text-[#1f1a14] hover:bg-[#f6e0ce]'
                 : 'border-[#bda884] bg-[#f3ead6] text-[#1f1a14] hover:bg-[#e8dcc2]'
           }`}
@@ -286,7 +340,7 @@ export function CommandPanel({
             className={`tabular-nums text-[10.5px] font-medium leading-tight whitespace-nowrap ${
               commandMode === 'fire'
                 ? 'text-white/95'
-                : isFreeFireAvailable && canFire
+                : (isFreeFireAvailable || playerHasGreatFire) && canFire
                   ? 'font-bold text-[#9e2a22]'
                   : 'text-[#5c4f3d]'
             }`}
@@ -345,7 +399,9 @@ export function CommandPanel({
       >
         {isAiTurn ? (
           <span>
-            {activeAiFaction ? `${FACTIONS[activeAiFaction].name} 행동 중...` : '적군 행동 중...'}
+            {activeAiFaction
+              ? `${getScenarioFactionLabel(activeAiFaction, scenarioId)} 행동 중...`
+              : '적군 행동 중...'}
           </span>
         ) : (
           <>

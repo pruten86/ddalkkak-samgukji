@@ -68,6 +68,26 @@ test('formatShareText includes title, nickname, faction, rank, score, Lu Bu stat
   });
   assert.ok(scenario190Text.includes('190 반동탁 연합'));
   assert.ok(scenario190Text.includes('황건적 토벌: 토벌 완료 (+1,500점)'));
+
+  const scenario195WeiText = formatShareText({
+    ...SAMPLE_CERT,
+    scenarioId: 'warlords_195',
+    factionId: 'wei',
+    lubuSpawned: true,
+    lubuDefeated: true,
+  });
+  assert.ok(scenario195WeiText.includes('195 군웅할거'));
+  assert.ok(scenario195WeiText.includes('(조조군)'));
+  assert.ok(!scenario195WeiText.includes('위 · 조조'));
+  assert.ok(!scenario195WeiText.includes('위(조조)'));
+
+  const scenario208WeiText = formatShareText({
+    ...SAMPLE_CERT,
+    scenarioId: 'three_kingdoms',
+    factionId: 'wei',
+  });
+  assert.ok(scenario208WeiText.includes('208 삼국정립'));
+  assert.ok(scenario208WeiText.includes('(위 · 조조)'));
 });
 
 test('isInAppBrowser detects KakaoTalk and major in-app WebViews while returning false for standard browsers', () => {
