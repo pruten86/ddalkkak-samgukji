@@ -132,7 +132,7 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
 
   return (
     <main
-      className={`relative h-[100dvh] w-full overflow-hidden bg-[linear-gradient(to_bottom,#ead5a7_0%,#ead5a7_85%,#4a3520_100%)] transition-opacity duration-200 ${
+      className={`relative h-[100dvh] w-full overflow-hidden bg-[linear-gradient(to_bottom,#ecd7a8_0%,#ecd7a8_84%,#3b2816_100%)] transition-opacity duration-200 ${
         fading ? 'opacity-0' : 'opacity-100'
       }`}
     >
@@ -141,7 +141,7 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
         onClick={triggerProceed}
         data-testid="splash-start"
         aria-label="딸깍 삼국지 시작하기"
-        className="group relative flex h-full w-full cursor-pointer items-center justify-center overflow-hidden bg-[linear-gradient(to_bottom,#ead5a7_0%,#ead5a7_85%,#4a3520_100%)] p-0 focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[#231f1a]"
+        className="group relative flex h-full w-full cursor-pointer items-center justify-center overflow-hidden bg-[linear-gradient(to_bottom,#ecd7a8_0%,#ecd7a8_84%,#3b2816_100%)] p-0 focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-[#231f1a]"
       >
         {/* Aspect-ratio-locked stage matching the rendered illustration bounds 1:1 (zero zoom-crop) */}
         <div
