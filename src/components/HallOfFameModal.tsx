@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Flame, Medal, Trophy, X } from 'lucide-react';
-import { FACTIONS, VICTORY_RANK_STYLES } from '../game/data';
+import { VICTORY_RANK_STYLES, getScenarioFactionColor } from '../game/data';
 import { SCENARIO_ORDER, getScenarioConfig } from '../game/scenarios';
 import { sound } from '../game/sound';
 import type { PlayableFactionId, ScenarioId } from '../game/types';
@@ -66,6 +66,15 @@ function getFactionFilterTabs(scenarioFilter: ScenarioFilterTab): Array<{
       { id: 'luxun', label: getHallOfFameFactionLabel('luxun', 'late_three_kingdoms') },
     ];
   }
+  if (scenarioFilter === 'if_chaos') {
+    return [
+      { id: 'all', label: '전체 세력' },
+      { id: 'lubu', label: getHallOfFameFactionLabel('lubu', 'if_chaos') },
+      { id: 'yellow_turban', label: getHallOfFameFactionLabel('yellow_turban', 'if_chaos') },
+      { id: 'yuanshu', label: getHallOfFameFactionLabel('yuanshu', 'if_chaos') },
+      { id: 'menghuo', label: getHallOfFameFactionLabel('menghuo', 'if_chaos') },
+    ];
+  }
   return [
     { id: 'all', label: '전체 세력' },
     { id: 'wei', label: getHallOfFameFactionLabel('wei', 'three_kingdoms') },
@@ -78,6 +87,10 @@ function getFactionFilterTabs(scenarioFilter: ScenarioFilterTab): Array<{
     { id: 'zhugeliang', label: getHallOfFameFactionLabel('zhugeliang', 'late_three_kingdoms') },
     { id: 'simayi', label: getHallOfFameFactionLabel('simayi', 'late_three_kingdoms') },
     { id: 'luxun', label: getHallOfFameFactionLabel('luxun', 'late_three_kingdoms') },
+    { id: 'lubu', label: getHallOfFameFactionLabel('lubu', 'if_chaos') },
+    { id: 'yellow_turban', label: getHallOfFameFactionLabel('yellow_turban', 'if_chaos') },
+    { id: 'yuanshu', label: getHallOfFameFactionLabel('yuanshu', 'if_chaos') },
+    { id: 'menghuo', label: getHallOfFameFactionLabel('menghuo', 'if_chaos') },
   ];
 }
 
@@ -395,10 +408,13 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                   const pos = idx + 1;
                   const topTier = getTopRankTier(pos);
                   const rankStyle = VICTORY_RANK_STYLES[entry.rank] ?? VICTORY_RANK_STYLES.C;
-                  const factionInfo = FACTIONS[entry.faction] ?? FACTIONS.shu;
+                  const factionPalette = getScenarioFactionColor(entry.faction, entry.scenario_id);
                   const factionLabel = getHallOfFameFactionLabel(entry.faction, entry.scenario_id);
                   const scenarioInfo = getScenarioConfig(entry.scenario_id);
-                  const ambushInfo = FACTIONS[scenarioInfo.ambushFaction];
+                  const ambushPalette = getScenarioFactionColor(
+                    scenarioInfo.ambushFaction,
+                    entry.scenario_id
+                  );
                   const formattedDate = formatHallOfFameDateTime(entry.created_at);
 
                   return (
@@ -475,13 +491,13 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                             data-testid={`hof-mobile-faction-${pos}`}
                             className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-bold leading-none whitespace-nowrap"
                             style={{
-                              backgroundColor: factionInfo.softBg,
-                              color: factionInfo.darkColor,
+                              backgroundColor: factionPalette.softBg,
+                              color: factionPalette.darkColor,
                             }}
                           >
                             <span
                               className="inline-block h-2 w-2 shrink-0 rounded-[2px]"
-                              style={{ backgroundColor: factionInfo.color }}
+                              style={{ backgroundColor: factionPalette.color }}
                               aria-hidden="true"
                             />
                             {factionLabel}
@@ -495,8 +511,8 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                               title={`${scenarioInfo.ambushDefeatLabel} 보너스 (+1,500)`}
                               className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap"
                               style={{
-                                backgroundColor: ambushInfo.softBg,
-                                color: ambushInfo.darkColor,
+                                backgroundColor: ambushPalette.softBg,
+                                color: ambushPalette.darkColor,
                               }}
                             >
                               <Flame className="h-2.5 w-2.5" aria-hidden="true" />
@@ -547,10 +563,13 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                       const pos = idx + 1;
                       const topTier = getTopRankTier(pos);
                       const rankStyle = VICTORY_RANK_STYLES[entry.rank] ?? VICTORY_RANK_STYLES.C;
-                      const factionInfo = FACTIONS[entry.faction] ?? FACTIONS.shu;
+                      const factionPalette = getScenarioFactionColor(entry.faction, entry.scenario_id);
                       const factionLabel = getHallOfFameFactionLabel(entry.faction, entry.scenario_id);
                       const scenarioInfo = getScenarioConfig(entry.scenario_id);
-                      const ambushInfo = FACTIONS[scenarioInfo.ambushFaction];
+                      const ambushPalette = getScenarioFactionColor(
+                        scenarioInfo.ambushFaction,
+                        entry.scenario_id
+                      );
                       const formattedDate = formatHallOfFameDateTime(entry.created_at);
 
                       return (
@@ -623,13 +642,13 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                               data-testid={`hof-faction-${pos}`}
                               className="inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-xs font-bold leading-tight whitespace-nowrap"
                               style={{
-                                backgroundColor: factionInfo.softBg,
-                                color: factionInfo.darkColor,
+                                backgroundColor: factionPalette.softBg,
+                                color: factionPalette.darkColor,
                               }}
                             >
                               <span
                                 className="inline-block h-2.5 w-2.5 shrink-0 rounded-[2px]"
-                                style={{ backgroundColor: factionInfo.color }}
+                                style={{ backgroundColor: factionPalette.color }}
                                 aria-hidden="true"
                               />
                               {factionLabel}
@@ -658,8 +677,8 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                                 title={`${scenarioInfo.ambushDefeatLabel} 보너스 (+1,500)`}
                                 className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-bold"
                                 style={{
-                                  backgroundColor: ambushInfo.softBg,
-                                  color: ambushInfo.darkColor,
+                                  backgroundColor: ambushPalette.softBg,
+                                  color: ambushPalette.darkColor,
                                 }}
                               >
                                 <Flame className="h-3 w-3" aria-hidden="true" />

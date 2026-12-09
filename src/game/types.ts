@@ -2,7 +2,8 @@ export type ScenarioId =
   | 'three_kingdoms'
   | 'anti_dongzhuo'
   | 'warlords_195'
-  | 'late_three_kingdoms';
+  | 'late_three_kingdoms'
+  | 'if_chaos';
 
 export type PlayableFactionId =
   | 'shu'
@@ -14,9 +15,13 @@ export type PlayableFactionId =
   | 'sunce'
   | 'zhugeliang'
   | 'simayi'
-  | 'luxun';
+  | 'luxun'
+  | 'lubu'
+  | 'yellow_turban'
+  | 'yuanshu'
+  | 'menghuo';
 
-export type AmbushFactionId = 'lubu' | 'yellow_turban' | 'yuanshu' | 'menghuo';
+export type AmbushFactionId = 'lubu' | 'yellow_turban' | 'yuanshu' | 'menghuo' | 'luzhi';
 
 export type FactionId = PlayableFactionId | AmbushFactionId | 'neutral';
 
@@ -78,8 +83,9 @@ export interface ScenarioConfig {
   name: string;
   tabLabel: string;
   filterLabel: string;
+  difficultyTag?: string;
   description: string;
-  majorFactions: [PlayableFactionId, PlayableFactionId, PlayableFactionId];
+  majorFactions: PlayableFactionId[];
   defaultFaction: PlayableFactionId;
   ambushFaction: AmbushFactionId;
   ambushTitle: string;
@@ -204,6 +210,7 @@ export interface GameState {
   turnMaxAp: number;
   nextTurnBonusAp: number;
   victoryApBonusActive: boolean;
+  grandOffensiveActive: boolean;
   fireUsesThisTurn: number;
   maxFireUsesThisTurn: number;
   fireBonusRateThisTurn: number;

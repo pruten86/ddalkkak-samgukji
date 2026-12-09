@@ -1,4 +1,9 @@
-import { FACTIONS, getScenarioFactionLabel } from '../game/data';
+import {
+  FACTIONS,
+  getScenarioFactionColor,
+  getScenarioFactionLabel,
+  getScenarioFactionStats,
+} from '../game/data';
 import type { PortraitEmotion } from '../game/portraits';
 import type { AmbushFactionId, FactionId, PlayableFactionId, ScenarioId } from '../game/types';
 import { LordPortrait } from './LordPortrait';
@@ -43,13 +48,16 @@ export function LordStatusBar({
   guaranteedGreatFireFaction = null,
 }: LordStatusBarProps) {
   const factionInfo = FACTIONS[playerFaction];
+  const playerPalette = getScenarioFactionColor(playerFaction, scenarioId);
+  const playerStats = getScenarioFactionStats(playerFaction, scenarioId);
   const factionDisplayLabel =
-    scenarioId === 'warlords_195' && playerFaction === 'wei'
+    scenarioId === 'if_chaos' || (scenarioId === 'warlords_195' && playerFaction === 'wei')
       ? getScenarioFactionLabel(playerFaction, scenarioId)
       : factionInfo.shortName === factionInfo.ruler
         ? factionInfo.name
         : `${factionInfo.shortName} · ${factionInfo.ruler}`;
   const ambushInfo = FACTIONS[ambushFaction];
+  const ambushPalette = getScenarioFactionColor(ambushFaction, scenarioId);
   const isFireSpecialist = playerFaction === 'wu' || playerFaction === 'luxun';
   const isZhugeLiang = playerFaction === 'zhugeliang';
   const isSunJian = playerFaction === 'sunjian';
@@ -85,7 +93,12 @@ export function LordStatusBar({
                 <span
                   data-testid="lord-status-faction-name"
                   className="font-display font-bold whitespace-nowrap"
-                  style={{ color: factionInfo.color }}
+                  style={{
+                    color:
+                      playerFaction === 'yellow_turban'
+                        ? playerPalette.darkColor
+                        : playerPalette.color,
+                  }}
                 >
                   {factionDisplayLabel}
                 </span>
@@ -93,7 +106,7 @@ export function LordStatusBar({
                   ·
                 </span>
                 <span className="text-[11px] font-semibold text-[#6a5c4a] whitespace-nowrap">
-                  [{factionInfo.traitName}]
+                  [{playerStats.traitName}]
                 </span>
               </div>
 
@@ -191,16 +204,25 @@ export function LordStatusBar({
         {lubuAlive && (
           <div
             data-testid="lubu-alert-badge"
-            className="flex shrink-0 items-center gap-2 rounded-lg border px-2 py-1 sm:px-2.5 sm:py-1.5"
+            className="flex shrink-0 items-center gap-2 rounded-lg border px-2 py-1 shadow-sm sm:px-2.5 sm:py-1.5"
             style={{
               borderColor:
-                ambushFaction === 'yellow_turban' ? '#8a5a00' : `${ambushInfo.color}70`,
-              backgroundColor:
-                ambushFaction === 'yellow_turban' ? '#f6d463' : ambushInfo.softBg,
+                ambushFaction === 'luzhi'
+                  ? '#991b1b'
+                  : ambushFaction === 'yellow_turban'
+                    ? '#8a5a00'
+                    : `${ambushInfo.color}70`,
+              background:
+                ambushFaction === 'luzhi'
+                  ? 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)'
+                  : ambushFaction === 'yellow_turban'
+                    ? '#f6d463'
+                    : ambushPalette.softBg,
             }}
           >
             <LordPortrait
               faction={ambushFaction}
+              scenarioId={scenarioId}
               emotion={lubuEmotion}
               size="xs"
             />
@@ -209,7 +231,11 @@ export function LordStatusBar({
                 className="text-[11px] font-bold whitespace-nowrap sm:text-xs"
                 style={{
                   color:
-                    ambushFaction === 'yellow_turban' ? '#2c1b00' : ambushInfo.darkColor,
+                    ambushFaction === 'luzhi'
+                      ? '#78350f'
+                      : ambushFaction === 'yellow_turban'
+                        ? '#2c1b00'
+                        : ambushInfo.darkColor,
                 }}
               >
                 {ambushStatusLabel}
@@ -218,7 +244,11 @@ export function LordStatusBar({
                 className="tabular-nums text-[10px] font-semibold whitespace-nowrap sm:text-[11px]"
                 style={{
                   color:
-                    ambushFaction === 'yellow_turban' ? '#5c3b00' : ambushInfo.color,
+                    ambushFaction === 'luzhi'
+                      ? '#991b1b'
+                      : ambushFaction === 'yellow_turban'
+                        ? '#5c3b00'
+                        : ambushInfo.color,
                 }}
               >
                 점령 {lubuCityCount}성

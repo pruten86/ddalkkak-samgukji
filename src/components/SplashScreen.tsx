@@ -1,8 +1,12 @@
 import { useEffect, useState, type CSSProperties } from 'react';
+import { Bell } from 'lucide-react';
 import { sound } from '../game/sound';
 
 interface SplashScreenProps {
   onProceed: () => void;
+  hasUnreadUpdate?: boolean;
+  onOpenUpdates?: () => void;
+  disableKeyboardProceed?: boolean;
 }
 
 interface EmberSpec {
@@ -92,7 +96,12 @@ function getIsPcLayout(): boolean {
   return window.innerWidth >= 768 && window.innerWidth >= window.innerHeight;
 }
 
-export function SplashScreen({ onProceed }: SplashScreenProps) {
+export function SplashScreen({
+  onProceed,
+  hasUnreadUpdate = false,
+  onOpenUpdates,
+  disableKeyboardProceed = false,
+}: SplashScreenProps) {
   const [isPc, setIsPc] = useState<boolean>(() => getIsPcLayout());
   const [fading, setFading] = useState(false);
 
@@ -118,8 +127,11 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
   };
 
   useEffect(() => {
+    if (disableKeyboardProceed) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Enter' || e.key === ' ') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'BUTTON') return;
         e.preventDefault();
         triggerProceed();
       }
@@ -303,6 +315,31 @@ export function SplashScreen({ onProceed }: SplashScreenProps) {
           </div>
         )}
       </button>
+
+      {/* Unobtrusive Top-Right Update Notes Button (sibling outside full-screen button) */}
+      {onOpenUpdates && (
+        <button
+          type="button"
+          onClick={() => {
+            sound.playClick();
+            onOpenUpdates();
+          }}
+          data-testid="btn-splash-updates"
+          aria-label="업데이트 소식 보기"
+          className="absolute top-3 right-3 z-20 inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#e6c477]/80 bg-[#231b14]/82 px-3 py-1.5 text-xs font-bold text-[#fdf3dc] shadow-md backdrop-blur-[2px] transition-all hover:border-[#fde68a] hover:bg-[#2f241a]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fdf3dc] sm:top-4 sm:right-5 whitespace-nowrap"
+        >
+          <Bell className="h-3.5 w-3.5 text-[#f7d26a]" aria-hidden="true" />
+          <span>업데이트 소식</span>
+          {hasUnreadUpdate && (
+            <span
+              data-testid="splash-updates-new-badge"
+              className="rounded-full bg-[#b91c1c] px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-[#fef3c7] ring-1 ring-[#fde047]/70"
+            >
+              NEW
+            </span>
+          )}
+        </button>
+      )}
     </main>
   );
 }

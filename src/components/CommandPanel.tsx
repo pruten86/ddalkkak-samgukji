@@ -1,5 +1,9 @@
 import { Flame, Shield, Swords, Users } from 'lucide-react';
-import { FACTIONS, getScenarioFactionLabel } from '../game/data';
+import {
+  getScenarioFactionColor,
+  getScenarioFactionLabel,
+  getScenarioFactionStats,
+} from '../game/data';
 import {
   canUseFireAttack,
   canUseFreeTransport,
@@ -96,7 +100,7 @@ export function CommandPanel({
   const capitalDefensePct = Math.round(scenario.capitalDefenseBonus * 100);
   const isPlayerCity = selectedCity?.owner === playerFaction;
   const canAct = !isAiTurn && ap > 0 && isPlayerCity;
-  const recruitGain = getRecruitAmount(playerFaction);
+  const recruitGain = getRecruitAmount(playerFaction, scenarioId);
   const minGarrison = getMinGarrisonTroops(playerFaction);
 
   const sendPreview =
@@ -132,7 +136,12 @@ export function CommandPanel({
     hasAdjacentEnemy &&
     canUseFireAttack(playerFaction, ap, fireUsesThisTurn, maxFireUsesThisTurn);
 
-  const selectedFactionInfo = selectedCity ? FACTIONS[selectedCity.owner] : null;
+  const selectedPalette = selectedCity
+    ? getScenarioFactionColor(selectedCity.owner, scenarioId)
+    : null;
+  const selectedStats = selectedCity
+    ? getScenarioFactionStats(selectedCity.owner, scenarioId)
+    : null;
 
   return (
     <aside
@@ -141,13 +150,20 @@ export function CommandPanel({
     >
       {/* Selected City Header */}
       <div className="border-b border-[#dfd1b5] pb-3">
-        {selectedCity && selectedFactionInfo ? (
+        {selectedCity && selectedPalette && selectedStats ? (
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span
-                  className="inline-block h-3.5 w-3.5 shrink-0 rounded-[3px] border border-black/25"
-                  style={{ backgroundColor: selectedFactionInfo.color }}
+                  className="inline-block h-3.5 w-3.5 shrink-0 rounded-[3px] border"
+                  style={{
+                    background: selectedPalette.isImperialGold
+                      ? 'linear-gradient(135deg, #fef08a 0%, #d97706 48%, #78350f 100%)'
+                      : selectedPalette.color,
+                    borderColor: selectedPalette.isImperialGold
+                      ? '#991b1b'
+                      : 'rgba(0, 0, 0, 0.25)',
+                  }}
                   aria-hidden="true"
                 />
                 <h2
@@ -169,7 +185,7 @@ export function CommandPanel({
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                [{selectedFactionInfo.traitName}] {selectedFactionInfo.traitSummary}
+                [{selectedStats.traitName}] {selectedStats.traitSummary}
               </span>
             </div>
             {isSelectedCapital && (
@@ -204,6 +220,14 @@ export function CommandPanel({
                 className="mt-1.5 rounded border border-[#d96b27] bg-[#fdebd8] px-2 py-1 text-xs font-bold text-[#9a230b]"
               >
                 🔥 [대화계] 각성: 모든 화공 100% 대화재 발동
+              </p>
+            )}
+            {selectedCity.owner === 'luzhi' && (
+              <p
+                data-testid="selected-city-luzhi-perk"
+                className="mt-1.5 rounded border border-[#b45309] bg-gradient-to-r from-[#fef3c7] to-[#fde68a] px-2 py-1 text-xs font-bold text-[#78350f] break-keep"
+              >
+                🛡️ [한실금군] 일반 화공 피해 50% 반감 · 맹획 토벌 [대화계]로 관통 가능
               </p>
             )}
             {selectedCity.owner === 'neutral' && (

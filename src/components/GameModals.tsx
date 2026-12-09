@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
+  Bell,
   Crown,
   Download,
   Flame,
@@ -15,12 +17,15 @@ import {
   FACTIONS,
   VICTORY_RANK_GUIDE_TEXT,
   VICTORY_RANK_STYLES,
+  getScenarioFactionColor,
   getScenarioFactionLabel,
+  getScenarioFactionStats,
 } from '../game/data';
 import { calculateAchievementScore, calculateVictoryRank } from '../game/engine';
 import { AMBUSH_TAUNT_LINES, PORTRAIT_CROPS } from '../game/portraits';
 import { DEFAULT_SCENARIO_ID, getScenarioConfig } from '../game/scenarios';
 import { sound } from '../game/sound';
+import { UPDATE_NOTES } from '../game/updates';
 import type {
   AmbushFactionId,
   GameEventModalData,
@@ -92,6 +97,15 @@ const AMBUSH_STAGE_THEME: Record<
     subtitleColor: '#fed7aa',
     tauntBorder: 'rgba(251, 146, 60, 0.45)',
     tauntText: '#fff7ed',
+  },
+  luzhi: {
+    bgGradient:
+      'radial-gradient(circle at 50% 34%, rgba(217, 119, 6, 0.82) 0%, rgba(127, 29, 29, 0.96) 54%, rgba(36, 12, 8, 1) 100%)',
+    boltColor1: '#fef08a',
+    boltColor2: '#f59e0b',
+    subtitleColor: '#fde68a',
+    tauntBorder: 'rgba(253, 224, 71, 0.5)',
+    tauntText: '#fef9c3',
   },
 };
 
@@ -346,7 +360,9 @@ export function SettlementModal({
   const scenario = getScenarioConfig(scenarioId);
   const rankInfo = calculateVictoryRank(turn);
   const scoreInfo = calculateAchievementScore(turn, totalTroops, lubuDefeated);
-  const faction = FACTIONS[playerFaction];
+  const playerPalette = getScenarioFactionColor(playerFaction, scenarioId);
+  const playerStats = getScenarioFactionStats(playerFaction, scenarioId);
+  const isBrightGoldPlayer = playerFaction === 'yellow_turban' && scenarioId === 'if_chaos';
 
   const [nickname, setNickname] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -488,7 +504,7 @@ export function SettlementModal({
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[#6e5d47]">
               {scenario.name} · {getScenarioFactionLabel(playerFaction, scenarioId)} [
-              {faction.traitName}] · 제 {turn}턴
+              {playerStats.traitName}] · 제 {turn}턴
             </p>
             <h2
               id="settlement-modal-title"
@@ -719,8 +735,12 @@ export function SettlementModal({
             type="button"
             data-start="true"
             onClick={onRestart}
-            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 font-display text-sm font-bold text-[#faf4e6] hover:brightness-110 whitespace-nowrap"
-            style={{ backgroundColor: faction.color }}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-md border px-4 py-2.5 font-display text-sm font-bold hover:brightness-110 whitespace-nowrap"
+            style={{
+              backgroundColor: playerPalette.color,
+              borderColor: isBrightGoldPlayer ? '#854d0e' : playerPalette.darkColor,
+              color: isBrightGoldPlayer ? '#261900' : '#faf4e6',
+            }}
           >
             <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>같은 세력으로 재도전</span>
@@ -908,17 +928,20 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
             </h3>
             <ul className="mt-1.5 space-y-1 text-xs leading-relaxed">
               {scenario.majorFactions.map((fid) => {
-                const f = FACTIONS[fid];
+                const palette = getScenarioFactionColor(fid, scenarioId);
+                const stats = getScenarioFactionStats(fid, scenarioId);
                 const detailedSummary =
                   fid === 'sunjian'
                     ? '공격 +15% (중립 지역 성지 공격 시 +25%) · 출진 시 최소 잔류 1명'
-                    : f.traitSummary;
+                    : stats.traitSummary;
+                const labelColor =
+                  fid === 'yellow_turban' ? palette.darkColor : palette.color;
                 return (
                   <li key={fid}>
-                    <strong style={{ color: f.color }}>
+                    <strong style={{ color: labelColor }}>
                       {getScenarioFactionLabel(fid, scenarioId)}
                     </strong>{' '}
-                    — [{f.traitName}] {detailedSummary}
+                    — [{stats.traitName}] {detailedSummary}
                   </li>
                 );
               })}
@@ -935,7 +958,17 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed">
               매 3턴(3, 6, 9턴...)마다 돌발 사건이 발생합니다.{' '}
-              {scenario.id === 'warlords_195' ? (
+              {scenario.id === 'if_chaos' ? (
+                <>
+                  「IF · 천하대란」에서는 매 3턴(3·6·9…)마다 <strong>「대란 총공세」</strong>가
+                  발동해 기본 행동력이 <strong>3 AP</strong>로 늘어나며, 다른 반란 군주를 토벌하면
+                  그 세력의 유물·비기(<strong>[적토·화극]</strong>·<strong>[옥새]</strong>·
+                  <strong>[대화계]</strong>·황건 투항)를 모두 흡수합니다. 5턴(또는 어느 반란군이
+                  6성지 이상 차지 시 4턴)에 <strong>{ambushInfo.name}</strong>이 낙양(135)과 선봉
+                  1성지(105)에 동시 친정하며, 매 턴 3회 행동·화공 구사·화공 피해 50% 반감 방진을
+                  펼칩니다(맹획 토벌 <strong>[대화계]</strong>로 방진 관통 가능).{' '}
+                </>
+              ) : scenario.id === 'warlords_195' ? (
                 <>
                   「195 군웅할거」에서는 3턴 시작 시 중·남부 중립 지역 성지에서{' '}
                   <strong>{ambushInfo.name}</strong>이 독립하며, 옥새 보유 세력을 멸망시키면{' '}
@@ -977,6 +1010,10 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
                 <li>
                   • <strong>228 삼국 명장전 · 맹획</strong>: <strong>[대화계]</strong> 모든 화공
                   100% 대화재 확정
+                </li>
+                <li>
+                  • <strong>IF · 천하대란 · 노식</strong>: <strong>[한실금군]</strong> 격파 시 승전
+                  +1 AP · 통일 +1,500점 (4대 반란군 토벌 시 유물·비기 흡수)
                 </li>
               </ul>
             </div>
@@ -1073,3 +1110,161 @@ export function EndTurnConfirmModal({
     </div>
   );
 }
+
+interface UpdatesModalProps {
+  onClose: () => void;
+  onJumpScenario?: (scenarioId: ScenarioId) => void;
+}
+
+export function UpdatesModal({ onClose, onJumpScenario }: UpdatesModalProps) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="updates-modal-title"
+      data-testid="updates-modal"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-4"
+    >
+      <div className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-lg border-2 border-[#b49b6c] bg-[#faf3e3] shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-2 border-b border-[#dfd0b3] bg-[#f2e6ce] px-4 py-3.5 sm:px-5">
+          <div className="flex items-center gap-2.5">
+            <span
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#9e2a22] text-[#fde68a] shadow-sm"
+              aria-hidden="true"
+            >
+              <Bell className="h-4.5 w-4.5" />
+            </span>
+            <div>
+              <h2
+                id="updates-modal-title"
+                className="font-display text-lg font-black text-[#1f1a14] sm:text-xl"
+              >
+                업데이트 소식
+              </h2>
+              <p className="text-[11px] font-semibold text-[#755e3c]">
+                딸깍 삼국지 최신 패치 노트
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              sound.playClick();
+              onClose();
+            }}
+            aria-label="업데이트 소식 닫기"
+            data-testid="btn-close-updates-x"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[#5c4f3d] hover:bg-[#e4d5b6]"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Scrollable Patch Notes List */}
+        <div className="flex-1 space-y-3.5 overflow-y-auto p-4 sm:p-5">
+          {UPDATE_NOTES.map((entry, idx) => {
+            const isLatest = idx === 0;
+            return (
+              <article
+                key={entry.version}
+                className={`rounded-lg border p-3.5 sm:p-4 ${
+                  isLatest
+                    ? 'border-[#c4973c] bg-gradient-to-b from-[#fdf6e1] to-[#f6ead0] shadow-sm'
+                    : 'border-[#ddd0b6] bg-[#f4ebd8]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`rounded px-2 py-0.5 font-display text-[11px] font-black tracking-wide ${
+                      isLatest
+                        ? 'bg-[#8f1d1d] text-[#fef08a]'
+                        : 'bg-[#42382c] text-[#f5ecd8]'
+                    }`}
+                  >
+                    {entry.version}
+                  </span>
+                  {entry.badge && (
+                    <span className="rounded bg-[#b45309] px-1.5 py-0.5 text-[10px] font-black tracking-wider text-[#fffbeb]">
+                      {entry.badge}
+                    </span>
+                  )}
+                  <span className="text-[11px] font-semibold text-[#786549]">
+                    {entry.date}
+                  </span>
+                </div>
+
+                <h3 className="mt-2 font-display text-base font-black leading-snug text-[#1f1a14] break-keep">
+                  {entry.title}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[#473c2e] break-keep">
+                  {entry.summary}
+                </p>
+
+                {entry.previewPortraits && entry.previewPortraits.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {entry.previewPortraits.map((fid) => (
+                      <div key={fid} className="flex flex-col items-center gap-0.5">
+                        <LordPortrait
+                          faction={fid}
+                          scenarioId={entry.jumpScenarioId}
+                          size="sm"
+                        />
+                        <span className="text-[10px] font-bold text-[#5e4d37]">
+                          {FACTIONS[fid].ruler}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <ul className="mt-3 space-y-1 border-t border-[#dfd0b3] pt-2.5 text-xs leading-relaxed text-[#382f24]">
+                  {entry.highlights.map((item) => (
+                    <li key={item} className="flex items-start gap-1.5 break-keep">
+                      <span
+                        aria-hidden="true"
+                        className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#9e2a22]"
+                      />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                {entry.jumpScenarioId && onJumpScenario && (
+                  <button
+                    type="button"
+                    data-testid={`btn-update-jump-${entry.jumpScenarioId}`}
+                    onClick={() => {
+                      sound.playClick();
+                      onJumpScenario(entry.jumpScenarioId!);
+                    }}
+                    className="mt-3.5 inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-md border border-[#d97706] bg-gradient-to-r from-[#8f1d1d] via-[#a3261d] to-[#b45309] px-4 py-2 font-display text-sm font-black text-[#fef3c7] shadow-sm transition-all hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a]"
+                  >
+                    <span>{entry.jumpLabel ?? '바로 출정'}</span>
+                    <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  </button>
+                )}
+              </article>
+            );
+          })}
+        </div>
+
+        {/* Footer */}
+        <div className="border-t border-[#dfd0b3] bg-[#f2e6ce] px-4 py-3 sm:px-5">
+          <button
+            type="button"
+            onClick={() => {
+              sound.playClick();
+              onClose();
+            }}
+            data-testid="btn-close-updates"
+            className="min-h-[42px] w-full rounded-md bg-[#231f1a] px-4 py-2 font-display text-sm font-bold text-[#faf4e6] hover:bg-[#383128]"
+          >
+            닫기
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+

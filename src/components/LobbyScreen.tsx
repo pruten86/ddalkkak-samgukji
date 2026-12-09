@@ -1,5 +1,11 @@
 import { ArrowLeft, Trophy } from 'lucide-react';
-import { FACTIONS, VICTORY_RANK_GUIDE_TEXT, getScenarioFactionLabel } from '../game/data';
+import {
+  FACTIONS,
+  VICTORY_RANK_GUIDE_TEXT,
+  getScenarioFactionColor,
+  getScenarioFactionLabel,
+  getScenarioFactionStats,
+} from '../game/data';
 import {
   SCENARIO_ORDER,
   getScenarioConfig,
@@ -54,6 +60,7 @@ export function LobbyScreen({
   const activeFaction = factionOrder.includes(selectedFaction)
     ? selectedFaction
     : scenario.defaultFaction;
+  const activePalette = getScenarioFactionColor(activeFaction, selectedScenario);
 
   return (
     <main className="relative min-h-[100dvh] w-full overflow-hidden hanji-surface flex flex-col justify-between">
@@ -152,6 +159,7 @@ export function LobbyScreen({
               {SCENARIO_ORDER.map((sid) => {
                 const cfg = getScenarioConfig(sid);
                 const isActive = sid === selectedScenario;
+                const isChaos = sid === 'if_chaos';
                 return (
                   <button
                     key={sid}
@@ -160,13 +168,31 @@ export function LobbyScreen({
                     aria-selected={isActive}
                     data-testid={`lobby-scenario-${sid}`}
                     onClick={() => onSelectScenario(sid)}
-                    className={`min-h-[38px] rounded-md px-2.5 py-1.5 text-center font-display text-xs font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap sm:px-3.5 sm:text-sm ${
+                    className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-center font-display text-xs font-bold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap sm:px-3.5 sm:text-sm ${
+                      isChaos ? 'col-span-2 sm:col-span-1' : ''
+                    } ${
                       isActive
-                        ? 'bg-[#231f1a] text-[#faf3e3] shadow-xs'
-                        : 'text-[#4d4132] hover:bg-[#f7efe0] hover:text-[#1f1a14]'
+                        ? isChaos
+                          ? 'bg-gradient-to-r from-[#78350f] via-[#991b1b] to-[#78350f] text-[#fef3c7] shadow-xs'
+                          : 'bg-[#231f1a] text-[#faf3e3] shadow-xs'
+                        : isChaos
+                          ? 'text-[#7c2d12] hover:bg-[#fae8c8] hover:text-[#451a03]'
+                          : 'text-[#4d4132] hover:bg-[#f7efe0] hover:text-[#1f1a14]'
                     }`}
                   >
-                    {cfg.tabLabel}
+                    <span>{cfg.tabLabel}</span>
+                    {cfg.difficultyTag && (
+                      <span
+                        data-testid={`lobby-scenario-badge-${sid}`}
+                        className={`rounded px-1.5 py-0.5 font-sans text-[10px] font-extrabold leading-none whitespace-nowrap ${
+                          isActive
+                            ? 'bg-[#fde047] text-[#451a03]'
+                            : 'bg-[#991b1b] text-[#fef3c7]'
+                        }`}
+                      >
+                        {cfg.difficultyTag}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -176,9 +202,9 @@ export function LobbyScreen({
           {/* Scenario Intro Copy */}
           <div
             data-testid="lobby-intro-copy"
-            className="mb-5 max-w-2xl space-y-1.5 text-sm leading-relaxed text-[#473d31] break-keep text-pretty sm:text-base"
+            className="mb-5 max-w-3xl space-y-1.5 text-sm leading-relaxed text-[#473d31] break-keep text-pretty sm:text-base"
           >
-            <div className="mb-1">
+            <div className="mb-1 flex flex-wrap items-center gap-1.5">
               <span
                 data-testid="lobby-common-pioneer-badge"
                 className="inline-flex items-center rounded-md border border-[#cbb487] bg-[#f4e8ce]/95 px-2.5 py-1 text-xs font-bold text-[#5e3f10] shadow-2xs break-keep"
@@ -205,6 +231,19 @@ export function LobbyScreen({
                 계승
               </p>
             )}
+            {selectedScenario === 'if_chaos' && (
+              <div
+                data-testid="lobby-if-chaos-rules"
+                className="flex flex-col gap-1.5 pt-0.5 text-xs font-bold sm:text-[13px]"
+              >
+                <p className="rounded-md border border-[#c79934] bg-[#fbf0cc]/95 px-2.5 py-1.5 text-[#5c3d06] break-keep">
+                  ⚡ 특수 규칙: 매 3턴(3·6·9…) 대란 총공세 행동력 3 AP · 반란군 토벌 시 유물/비기 흡수
+                </p>
+                <p className="rounded-md border border-[#991b1b]/55 bg-gradient-to-r from-[#fef3c7] to-[#fde8d8] px-2.5 py-1.5 text-[#7f1d1d] break-keep">
+                  👑 최종 보스: 한실 토벌군 노식 [한실금군] (5턴 2거점 친정 · 3회 행동 · 화공 구사)
+                </p>
+              </div>
+            )}
             <p>
               천하를 평정하면{' '}
               <span className="whitespace-nowrap">명예의 전당에</span> 이름을 새길 수 있습니다.
@@ -222,20 +261,31 @@ export function LobbyScreen({
                   data-testid="lobby-ambush-badge"
                   className="inline-flex items-center rounded-full border border-[#d6c8ad]/80 bg-[#f6efe0]/85 px-2.5 py-0.5 text-[11px] font-medium text-[#5a4a3a] break-keep"
                 >
-                  {selectedScenario === 'warlords_195'
-                    ? '돌발 변란: 원술 [옥새] (중립 지역 성지 출현 · 처치 시 계승)'
-                    : selectedScenario === 'anti_dongzhuo'
-                      ? '돌발 변란: 황건적 [봉기] (2거점 봉기 · 토벌 시 잔당 투항)'
-                      : selectedScenario === 'late_three_kingdoms'
-                        ? '돌발 변란: 남만군 맹획 [등갑] (토벌 시 [대화계] 습득)'
-                        : '돌발 변란: 여포 [무쌍] (토벌 시 [적토·화극] 계승)'}
+                  {selectedScenario === 'if_chaos'
+                    ? '최종 보스: 대장군 노식 [한실금군] (5턴 2거점 친정 · 화공 반감)'
+                    : selectedScenario === 'warlords_195'
+                      ? '돌발 변란: 원술 [옥새] (중립 지역 성지 출현 · 처치 시 계승)'
+                      : selectedScenario === 'anti_dongzhuo'
+                        ? '돌발 변란: 황건적 [봉기] (2거점 봉기 · 토벌 시 잔당 투항)'
+                        : selectedScenario === 'late_three_kingdoms'
+                          ? '돌발 변란: 남만군 맹획 [등갑] (토벌 시 [대화계] 습득)'
+                          : '돌발 변란: 여포 [무쌍] (토벌 시 [적토·화극] 계승)'}
                 </span>
               </div>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <div
+                className={`grid grid-cols-1 gap-2.5 ${
+                  factionOrder.length === 4 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                }`}
+              >
                 {factionOrder.map((fid) => {
-                  const f = FACTIONS[fid];
+                  const palette = getScenarioFactionColor(fid, selectedScenario);
+                  const stats = getScenarioFactionStats(fid, selectedScenario);
                   const active = activeFaction === fid;
                   const startSummary = getScenarioFactionStartSummary(selectedScenario, fid);
+                  const ringColor =
+                    fid === 'yellow_turban' && selectedScenario === 'if_chaos'
+                      ? palette.darkColor
+                      : palette.color;
                   return (
                     <button
                       key={fid}
@@ -250,7 +300,7 @@ export function LobbyScreen({
                       }`}
                       style={
                         active
-                          ? { borderColor: f.color, boxShadow: `0 0 0 1.5px ${f.color}` }
+                          ? { borderColor: ringColor, boxShadow: `0 0 0 1.5px ${ringColor}` }
                           : undefined
                       }
                     >
@@ -267,19 +317,25 @@ export function LobbyScreen({
                               {getLobbyFactionCardTitle(fid, selectedScenario)}
                             </span>
                             <span
-                              className="h-3 w-3 shrink-0 rounded-sm border border-black/20"
-                              style={{ backgroundColor: f.color }}
+                              className="h-3 w-3 shrink-0 rounded-sm border"
+                              style={{
+                                backgroundColor: palette.color,
+                                borderColor:
+                                  fid === 'yellow_turban'
+                                    ? palette.borderColor
+                                    : 'rgba(0, 0, 0, 0.2)',
+                              }}
                               aria-hidden="true"
                             />
                           </div>
                           <p
                             className="mt-0.5 text-xs font-bold leading-snug"
-                            style={{ color: f.darkColor }}
+                            style={{ color: palette.darkColor }}
                           >
-                            [{f.traitName}]
+                            [{stats.traitName}]
                           </p>
                           <p className="mt-0.5 text-[11px] font-medium leading-snug text-[#4e4234] break-keep">
-                            {f.traitSummary}
+                            {stats.traitSummary}
                           </p>
                         </div>
                       </div>
@@ -332,8 +388,18 @@ export function LobbyScreen({
               type="button"
               data-start="true"
               onClick={onStart}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2.5 rounded-md px-8 py-3 font-display text-base font-bold text-[#faf5ea] shadow-md transition-transform duration-150 hover:brightness-110 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap"
-              style={{ backgroundColor: FACTIONS[activeFaction].color }}
+              className="inline-flex min-h-[48px] items-center justify-center gap-2.5 rounded-md border px-8 py-3 font-display text-base font-bold shadow-md transition-transform duration-150 hover:brightness-105 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap"
+              style={{
+                backgroundColor: activePalette.color,
+                color:
+                  activeFaction === 'yellow_turban' && selectedScenario === 'if_chaos'
+                    ? activePalette.textColor
+                    : '#faf5ea',
+                borderColor:
+                  activeFaction === 'yellow_turban' && selectedScenario === 'if_chaos'
+                    ? activePalette.borderColor
+                    : 'transparent',
+              }}
             >
               <span>{getLobbyStartButtonLabel(activeFaction)}</span>
               <span aria-hidden="true">→</span>

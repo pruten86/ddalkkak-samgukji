@@ -21,12 +21,17 @@ export const ALL_PLAYABLE_FACTIONS: PlayableFactionId[] = [
   'zhugeliang',
   'simayi',
   'luxun',
+  'lubu',
+  'yellow_turban',
+  'yuanshu',
+  'menghuo',
 ];
 export const AMBUSH_FACTIONS: AmbushFactionId[] = [
   'lubu',
   'yellow_turban',
   'yuanshu',
   'menghuo',
+  'luzhi',
 ];
 
 export const ALL_CITY_IDS: CityId[] = [
@@ -268,6 +273,20 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     defenseMult: 1.35,
     recruitMult: 1.0,
   },
+  luzhi: {
+    id: 'luzhi',
+    name: '한실 토벌군 (노식)',
+    shortName: '한실 토벌군',
+    ruler: '노식',
+    color: '#c27803',
+    darkColor: '#78350f',
+    softBg: '#fef3c7',
+    traitName: '한실금군',
+    traitSummary: '공격 +35% · 방어 +40% · 징병 +20% · 화공 반감 · 3회 행동 · 화공 구사',
+    attackMult: 1.35,
+    defenseMult: 1.4,
+    recruitMult: 1.2,
+  },
 };
 
 export const INITIAL_CITIES: CityDefinition[] = [
@@ -470,6 +489,166 @@ export const MIN_GARRISON_TROOPS = 5;
 export const NEUTRAL_REPLENISH_TROOPS = 4;
 export const NEUTRAL_TROOP_CAP = 80;
 export const MAX_AP = 2;
+export const IF_CHAOS_GRAND_OFFENSIVE_AP = 3;
+export const IF_CHAOS_YELLOW_TURBAN_TURN_BONUS = 4;
+export const LUZHI_MAIN_TROOPS = 135;
+export const LUZHI_VANGUARD_TROOPS = 105;
+export const LUZHI_TURN_MAIN_CITY_BONUS = 15;
+export const LUZHI_CITY_TROOP_CAP = 200;
+export const LUZHI_FIRE_HALVING_MULT = 0.5;
+export const LUZHI_AI_MAX_AP = 3;
+export const LUZHI_AI_FIRE_MIN_TROOPS = 75;
+export const LUZHI_AI_FIRE_LOSS_RATE = 0.25;
+
+export interface ScenarioFactionColorStyle {
+  color: string;
+  darkColor: string;
+  softBg: string;
+  textColor: string;
+  borderColor: string;
+  isImperialGold: boolean;
+}
+
+/**
+ * Returns scenario-specific faction palette styling.
+ * Existing 4 scenarios preserve their exact FACTIONS palette;
+ * `if_chaos` applies high-contrast 5-faction separation (lemon yellow YT vs metallic imperial gold Lu Zhi).
+ */
+export function getScenarioFactionColor(
+  factionId: FactionId,
+  scenarioId: ScenarioId = 'three_kingdoms'
+): ScenarioFactionColorStyle {
+  if (scenarioId === 'if_chaos') {
+    switch (factionId) {
+      case 'yellow_turban':
+        return {
+          color: '#facc15',
+          darkColor: '#854d0e',
+          softBg: '#fef9c3',
+          textColor: '#261900',
+          borderColor: '#854d0e',
+          isImperialGold: false,
+        };
+      case 'luzhi':
+        return {
+          color: '#c27803',
+          darkColor: '#78350f',
+          softBg: '#fef3c7',
+          textColor: '#ffffff',
+          borderColor: '#991b1b',
+          isImperialGold: true,
+        };
+      case 'lubu':
+        return {
+          color: '#b91c1c',
+          darkColor: '#7f1d1d',
+          softBg: '#fee2e2',
+          textColor: '#ffffff',
+          borderColor: '#faf3e3',
+          isImperialGold: false,
+        };
+      case 'yuanshu':
+        return {
+          color: '#7e22ce',
+          darkColor: '#581c87',
+          softBg: '#f3e8ff',
+          textColor: '#ffffff',
+          borderColor: '#faf3e3',
+          isImperialGold: false,
+        };
+      case 'menghuo':
+        return {
+          color: '#15803d',
+          darkColor: '#14532d',
+          softBg: '#dcfce7',
+          textColor: '#ffffff',
+          borderColor: '#faf3e3',
+          isImperialGold: false,
+        };
+    }
+  }
+
+  const base = FACTIONS[factionId];
+  return {
+    color: base.color,
+    darkColor: base.darkColor,
+    softBg: base.softBg,
+    textColor: factionId === 'yellow_turban' ? '#2c1b00' : '#ffffff',
+    borderColor: factionId === 'yellow_turban' ? '#8a5a00' : '#faf3e3',
+    isImperialGold: factionId === 'luzhi',
+  };
+}
+
+export interface ScenarioFactionStats {
+  attackMult: number;
+  defenseMult: number;
+  recruitMult: number;
+  traitName: string;
+  traitSummary: string;
+}
+
+/**
+ * Returns scenario-specific combat/recruit multipliers and trait descriptions.
+ * Keeps the 4 classic scenarios untouched while tuning the 4 playable rebel lords in `if_chaos`.
+ */
+export function getScenarioFactionStats(
+  factionId: FactionId,
+  scenarioId: ScenarioId = 'three_kingdoms'
+): ScenarioFactionStats {
+  if (scenarioId === 'if_chaos') {
+    switch (factionId) {
+      case 'lubu':
+        return {
+          attackMult: 1.2,
+          defenseMult: 1.0,
+          recruitMult: 0.8,
+          traitName: '무쌍',
+          traitSummary: '공격 +35%([적토·화극] 포함) · 징병 -20% · 시작 [적토·화극]',
+        };
+      case 'yuanshu':
+        return {
+          attackMult: 1.0,
+          defenseMult: 1.05,
+          recruitMult: 0.85,
+          traitName: '옥새',
+          traitSummary: '방어 +15%([옥새] 포함) · 매 턴 본진 +12 · 징병 -15%',
+        };
+      case 'yellow_turban':
+        return {
+          attackMult: 0.9,
+          defenseMult: 0.9,
+          recruitMult: 1.45,
+          traitName: '태평도',
+          traitSummary: '공격/방어 -10% · 징병 +45% · 매 턴 전 성지 +4 합류',
+        };
+      case 'menghuo':
+        return {
+          attackMult: 1.1,
+          defenseMult: 1.3,
+          recruitMult: 0.85,
+          traitName: '등갑',
+          traitSummary: '공격 +10% · 방어 +30% · 징병 -15% · 화공 피해 1.5배',
+        };
+      case 'luzhi':
+        return {
+          attackMult: 1.35,
+          defenseMult: 1.4,
+          recruitMult: 1.2,
+          traitName: '한실금군',
+          traitSummary: '공격 +35% · 방어 +40% · 징병 +20% · 화공 반감 · 3회 행동',
+        };
+    }
+  }
+
+  const base = FACTIONS[factionId];
+  return {
+    attackMult: base.attackMult,
+    defenseMult: base.defenseMult,
+    recruitMult: base.recruitMult,
+    traitName: base.traitName,
+    traitSummary: base.traitSummary,
+  };
+}
 
 export function getStartingCityForFaction(faction: PlayableFactionId): CityId {
   switch (faction) {
@@ -482,13 +661,18 @@ export function getStartingCityForFaction(faction: PlayableFactionId): CityId {
     case 'wu':
     case 'sunce':
     case 'luxun':
+    case 'yuanshu':
       return 'jianye';
     case 'dongzhuo':
+    case 'lubu':
       return 'changan';
     case 'yuanshao':
+    case 'yellow_turban':
       return 'ye';
     case 'sunjian':
       return 'changsha';
+    case 'menghuo':
+      return 'jiangling';
   }
 }
 
@@ -497,6 +681,7 @@ const VALID_SCENARIO_IDS = new Set<ScenarioId>([
   'anti_dongzhuo',
   'warlords_195',
   'late_three_kingdoms',
+  'if_chaos',
 ]);
 
 function resolveScenarioIdOrDefault(scenarioId?: string | null): ScenarioId {
@@ -527,6 +712,12 @@ const HALL_OF_FAME_SCENARIO_FACTION_LABELS: Record<ScenarioId, Record<string, st
     yuanshao: '원소군',
     sunjian: '손견군',
   },
+  if_chaos: {
+    lubu: '여포군',
+    yellow_turban: '황건군',
+    yuanshu: '원술군',
+    menghuo: '남만군',
+  },
 };
 
 const HALL_OF_FAME_FALLBACK_FACTION_LABELS: Record<string, string> = {
@@ -540,12 +731,16 @@ const HALL_OF_FAME_FALLBACK_FACTION_LABELS: Record<string, string> = {
   yuanshao: '원소군',
   sunjian: '손견군',
   sunce: '손책군',
+  lubu: '여포군',
+  yellow_turban: '황건군',
+  yuanshu: '원술군',
+  menghuo: '남만군',
 };
 
 /**
  * Returns the display label for a faction in the Hall of Fame.
  * State prefixes (위·촉·오) are shown only for `three_kingdoms` (including legacy empty scenarioId)
- * and `late_three_kingdoms`; pre-Three-Kingdoms eras (`anti_dongzhuo`, `warlords_195`) use warlord army names.
+ * and `late_three_kingdoms`; pre-Three-Kingdoms & IF eras use warlord army names.
  */
 export function getHallOfFameFactionLabel(
   factionId: string,
@@ -567,6 +762,7 @@ export function getHallOfFameFactionLabel(
 /**
  * Returns the full scenario-aware faction display name for lobby, HUD, logs, modals, and certificates.
  * In `warlords_195`, Cao Cao (`wei`) is always displayed as `조조군` (never `위` or `위 (조조)`).
+ * In `if_chaos`, rebel warlords use `여포군 (여포)`, `황건군 (장각)`, `원술군 (원술)`, `남만군 (맹획)`.
  */
 export function getScenarioFactionLabel(
   factionId: string,
@@ -577,6 +773,13 @@ export function getScenarioFactionLabel(
 
   if (resolvedScenario === 'warlords_195' && cleanFaction === 'wei') {
     return '조조군';
+  }
+  if (resolvedScenario === 'if_chaos') {
+    if (cleanFaction === 'lubu') return '여포군 (여포)';
+    if (cleanFaction === 'yellow_turban') return '황건군 (장각)';
+    if (cleanFaction === 'yuanshu') return '원술군 (원술)';
+    if (cleanFaction === 'menghuo') return '남만군 (맹획)';
+    if (cleanFaction === 'luzhi') return '한실 토벌군 (노식)';
   }
 
   const factionConfig = FACTIONS[cleanFaction as FactionId];
@@ -596,6 +799,13 @@ export function getScenarioFactionShortLabel(
 
   if (resolvedScenario === 'warlords_195' && cleanFaction === 'wei') {
     return '조조군';
+  }
+  if (resolvedScenario === 'if_chaos') {
+    if (cleanFaction === 'lubu') return '여포군';
+    if (cleanFaction === 'yellow_turban') return '황건군';
+    if (cleanFaction === 'yuanshu') return '원술군';
+    if (cleanFaction === 'menghuo') return '남만군';
+    if (cleanFaction === 'luzhi') return '한실 토벌군';
   }
 
   const factionConfig = FACTIONS[cleanFaction as FactionId];

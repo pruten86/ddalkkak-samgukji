@@ -4,9 +4,14 @@ import {
   ALL_CITY_IDS,
   FACTIONS,
   INITIAL_CITIES,
+  LUZHI_CITY_TROOP_CAP,
+  LUZHI_MAIN_TROOPS,
+  LUZHI_VANGUARD_TROOPS,
   getHallOfFameFactionLabel,
+  getScenarioFactionColor,
   getScenarioFactionLabel,
   getScenarioFactionShortLabel,
+  getScenarioFactionStats,
 } from './data';
 import {
   getLobbyFactionCardTitle,
@@ -27,13 +32,16 @@ import {
   createInitialGameState,
   createRedHareHalberdModal,
   executeFireAttack,
+  executeLuzhiAiFire,
   executeMarchOrTransport,
   executeRecruit,
   formatEliminationRewardMessage,
   formatGreatFireMasteryAiLog,
   formatRedHareHalberdAiLog,
   formatYellowTurbanDefeatSurrenderLog,
+  getAiMaxActions,
   getAttackMultiplier,
+  getBaseTurnAp,
   getCombatForecast,
   getDefenseMultiplier,
   getExpectedPowerRatio,
@@ -46,6 +54,7 @@ import {
   getTransportApCost,
   hasDefeatedAmbush,
   hasDefeatedLuBu,
+  isGrandOffensiveTurn,
   isMajorEliminationReward,
   planAiAction,
   reserveVictoryBonusAp,
@@ -287,7 +296,7 @@ test('3-turn random events produce valid states and victory ranks match exact cu
   for (let i = 0; i < 5; i++) {
     const res = triggerThreeTurnEvent(cities, 'shu', () => i / 5 + 0.01);
     assert.ok(res.eventModal.title.length > 0);
-    assert.equal(Object.keys(countTerritories(res.cities)).length, 15);
+    assert.equal(Object.keys(countTerritories(res.cities)).length, 16);
   }
 
   assert.equal(calculateVictoryRank(1).rank, 'SS');
@@ -549,8 +558,11 @@ test('Southeast Wind event grants +1 AP, 2 fire uses (Wu: 1st 0 AP / 2nd 1 AP), 
   assert.equal(canUseFireAttack('wei', 1, 2, evWu.maxFireUsesThisTurn), false);
 });
 
-test('all 4 scenarios initialize with 3 major factions (2 cities each: 70 & 55) + 9 neutral cities = 15 total', () => {
-  for (const scenarioId of SCENARIO_ORDER) {
+test('all 4 classic scenarios initialize with 3 major factions (2 cities each: 70 & 55) + 9 neutral cities = 15 total', () => {
+  const classicScenarios = SCENARIO_ORDER.filter((id) => id !== 'if_chaos');
+  assert.equal(classicScenarios.length, 4);
+
+  for (const scenarioId of classicScenarios) {
     const scenario = getScenarioConfig(scenarioId);
     const cities = createInitialCities(scenarioId);
     const counts = countTerritories(cities);
@@ -1084,7 +1096,7 @@ test('Universal pioneer supply grants immediate +10 on neutral capture across al
 });
 
 test('228 late_three_kingdoms scenario initializes 3 major factions (2 cities each: 70/55) + 9 neutral cities', () => {
-  assert.equal(SCENARIO_ORDER.length, 4);
+  assert.equal(SCENARIO_ORDER.length, 5);
   assert.ok(SCENARIO_ORDER.includes('late_three_kingdoms'));
 
   const cfg = getScenarioConfig('late_three_kingdoms');
@@ -2098,6 +2110,375 @@ test('228 Meng Huo defeat unlocks [대화계] (100% guaranteed Great Fire), pres
   assert.equal(windEvLuxun.eventModal.type, 'southeast_wind');
   assert.ok(windEvLuxun.eventModal.effectSummary.includes('-60% 확정!'));
 });
+
+test('if_chaos initializes 4 non-adjacent corner rebel factions, relic holders, scenario-only colors & stats, and preserves classic scenarios', () => {
+  assert.equal(SCENARIO_ORDER.length, 5);
+  assert.equal(SCENARIO_ORDER[4], 'if_chaos');
+
+  const cfg = getScenarioConfig('if_chaos');
+  assert.equal(cfg.name, 'IF · 천하대란');
+  assert.equal(cfg.difficultyTag, '고난도 ★');
+  assert.deepEqual(cfg.majorFactions, ['lubu', 'yellow_turban', 'yuanshu', 'menghuo']);
+  assert.equal(cfg.ambushFaction, 'luzhi');
+
+  const cities = createInitialCities('if_chaos');
+  const counts = countTerritories(cities);
+  assert.equal(counts.yellow_turban, 2);
+  assert.equal(counts.lubu, 2);
+  assert.equal(counts.yuanshu, 2);
+  assert.equal(counts.menghuo, 2);
+  assert.equal(counts.neutral, 7);
+  assert.equal(counts.luzhi, 0);
+
+  // Exact starting territories & troops
+  assert.deepEqual([cities.ye.owner, cities.ye.troops], ['yellow_turban', 70]);
+  assert.deepEqual([cities.beiping.owner, cities.beiping.troops], ['yellow_turban', 55]);
+  assert.deepEqual([cities.changan.owner, cities.changan.troops], ['lubu', 70]);
+  assert.deepEqual([cities.hanzhong.owner, cities.hanzhong.troops], ['lubu', 55]);
+  assert.deepEqual([cities.jianye.owner, cities.jianye.troops], ['yuanshu', 70]);
+  assert.deepEqual([cities.hefei.owner, cities.hefei.troops], ['yuanshu', 55]);
+  assert.deepEqual([cities.jiangling.owner, cities.jiangling.troops], ['menghuo', 70]);
+  assert.deepEqual([cities.changsha.owner, cities.changsha.troops], ['menghuo', 55]);
+  assert.deepEqual([cities.luoyang.owner, cities.luoyang.troops, cities.luoyang.isImperial], ['neutral', 85, true]);
+
+  // Turn-1 non-adjacent guarantee: no two different rebel factions start adjacent
+  for (const id of ALL_CITY_IDS) {
+    const c = cities[id];
+    if (c.owner === 'neutral') continue;
+    for (const adjId of c.adjacent) {
+      const adj = cities[adjId];
+      assert.ok(
+        adj.owner === 'neutral' || adj.owner === c.owner,
+        `if_chaos Turn 1 non-adjacent violated: ${c.id}(${c.owner}) touches ${adj.id}(${adj.owner})`
+      );
+    }
+  }
+
+  // Starting relic holders in createInitialGameState
+  const initState = createInitialGameState('yellow_turban', 'playing', 'if_chaos');
+  assert.equal(initState.redHareHalberdHolder, 'lubu');
+  assert.equal(initState.imperialSealHolder, 'yuanshu');
+  assert.equal(initState.selectedCityId, 'ye');
+  assert.equal(initState.ap, 2);
+  assert.equal(initState.turnMaxAp, 2);
+
+  // Scenario-only color overrides (classic scenarios stay untouched)
+  assert.equal(getScenarioFactionColor('yellow_turban', 'if_chaos').color, '#facc15');
+  assert.equal(getScenarioFactionColor('yellow_turban', 'if_chaos').textColor, '#261900');
+  assert.equal(getScenarioFactionColor('yellow_turban', 'if_chaos').darkColor, '#854d0e');
+  assert.equal(getScenarioFactionColor('luzhi', 'if_chaos').color, '#c27803');
+  assert.equal(getScenarioFactionColor('luzhi', 'if_chaos').isImperialGold, true);
+  assert.equal(getScenarioFactionColor('lubu', 'if_chaos').color, '#b91c1c');
+  assert.equal(getScenarioFactionColor('yuanshu', 'if_chaos').color, '#7e22ce');
+  assert.equal(getScenarioFactionColor('menghuo', 'if_chaos').color, '#15803d');
+  // Classic scenario colors remain untouched
+  assert.equal(getScenarioFactionColor('yellow_turban', 'anti_dongzhuo').color, FACTIONS.yellow_turban.color);
+  assert.equal(getScenarioFactionColor('lubu', 'three_kingdoms').color, FACTIONS.lubu.color);
+  assert.equal(getScenarioFactionColor('yuanshu', 'warlords_195').color, FACTIONS.yuanshu.color);
+  assert.equal(getScenarioFactionColor('menghuo', 'late_three_kingdoms').color, FACTIONS.menghuo.color);
+
+  // Scenario-only rebel stat overrides
+  const lubuStats = getScenarioFactionStats('lubu', 'if_chaos');
+  assert.equal(lubuStats.attackMult, 1.2);
+  assert.equal(lubuStats.defenseMult, 1.0);
+  assert.equal(lubuStats.recruitMult, 0.8);
+  assert.equal(
+    getAttackMultiplier('lubu', { scenarioId: 'if_chaos', hasRedHareHalberd: true }),
+    1.35
+  );
+  const yuanshuStats = getScenarioFactionStats('yuanshu', 'if_chaos');
+  assert.equal(yuanshuStats.attackMult, 1.0);
+  assert.equal(yuanshuStats.defenseMult, 1.05);
+  assert.equal(yuanshuStats.recruitMult, 0.85);
+  assert.equal(
+    getDefenseMultiplier('yuanshu', false, false, 0.1, true, 'if_chaos'),
+    1.15
+  );
+  // End-to-end combat power ratio verifies redHareHalberdHolder (1.35) vs imperialSealHolder (1.15)
+  const ratioLubuVsYuanshu = getExpectedPowerRatio(
+    'lubu',
+    100,
+    { ...cities.jianye, troops: 100 },
+    { scenarioId: 'if_chaos', redHareHalberdHolder: 'lubu', imperialSealHolder: 'yuanshu' }
+  );
+  assert.ok(Math.abs(ratioLubuVsYuanshu - 1.35 / 1.15) < 0.001);
+  const ytStats = getScenarioFactionStats('yellow_turban', 'if_chaos');
+  assert.equal(ytStats.attackMult, 0.9);
+  assert.equal(ytStats.defenseMult, 0.9);
+  assert.equal(ytStats.recruitMult, 1.45);
+  const mhStats = getScenarioFactionStats('menghuo', 'if_chaos');
+  assert.equal(mhStats.attackMult, 1.1);
+  assert.equal(mhStats.defenseMult, 1.3);
+  assert.equal(mhStats.recruitMult, 0.85);
+  const lzStats = getScenarioFactionStats('luzhi', 'if_chaos');
+  assert.equal(lzStats.attackMult, 1.35);
+  assert.equal(lzStats.defenseMult, 1.4);
+  assert.equal(lzStats.recruitMult, 1.2);
+
+  // Relic inheritance & absorption works in if_chaos when a rival rebel loses their last city
+  const lubuDefeatedCities = createInitialCities('if_chaos');
+  lubuDefeatedCities.changan.owner = 'yellow_turban';
+  lubuDefeatedCities.hanzhong.owner = 'yellow_turban';
+  const rhRes = resolveRedHareHalberdInheritance('lubu', 'yellow_turban', 'lubu', lubuDefeatedCities);
+  assert.equal(rhRes.transferred, true);
+  assert.equal(rhRes.nextHolder, 'yellow_turban');
+
+  const ysDefeatedCities = createInitialCities('if_chaos');
+  ysDefeatedCities.jianye.owner = 'lubu';
+  ysDefeatedCities.hefei.owner = 'lubu';
+  const sealRes = resolveImperialSealInheritance('yuanshu', 'lubu', 'yuanshu', ysDefeatedCities);
+  assert.equal(sealRes.transferred, true);
+  assert.equal(sealRes.nextSealHolder, 'lubu');
+
+  const mhDefeatedCities = createInitialCities('if_chaos');
+  mhDefeatedCities.jiangling.owner = 'yuanshu';
+  mhDefeatedCities.changsha.owner = 'yuanshu';
+  const mhMastery = resolveMengHuoDefeatMastery('if_chaos', 'yuanshu', 'menghuo', mhDefeatedCities, null);
+  assert.equal(mhMastery.acquiredNow, true);
+  assert.equal(mhMastery.nextMasteryFaction, 'yuanshu');
+
+  const ytDefeatedCities = createInitialCities('if_chaos');
+  ytDefeatedCities.ye.owner = 'lubu';
+  ytDefeatedCities.beiping.owner = 'lubu';
+  const ytSurrender = resolveYellowTurbanDefeat('if_chaos', 'lubu', 'yellow_turban', ytDefeatedCities, null);
+  assert.equal(ytSurrender.defeatedNow, true);
+  assert.equal(ytSurrender.yellowTurbanDefeatedBy, 'lubu');
+  assert.equal(ytSurrender.pendingYellowTurbanSurrender, true);
+
+  // Hall of fame & faction labels for if_chaos
+  assert.equal(getHallOfFameFactionLabel('yellow_turban', 'if_chaos'), '황건군');
+  assert.equal(getScenarioFactionLabel('luzhi', 'if_chaos'), '한실 토벌군 (노식)');
+});
+
+test('if_chaos 3-turn Grand Offensive AP cycle gives 3 AP on turns 3, 6, 9 and stacks cleanly with victory bonus AP', () => {
+  assert.equal(isGrandOffensiveTurn('if_chaos', 1), false);
+  assert.equal(isGrandOffensiveTurn('if_chaos', 2), false);
+  assert.equal(isGrandOffensiveTurn('if_chaos', 3), true);
+  assert.equal(isGrandOffensiveTurn('if_chaos', 4), false);
+  assert.equal(isGrandOffensiveTurn('if_chaos', 5), false);
+  assert.equal(isGrandOffensiveTurn('if_chaos', 6), true);
+  assert.equal(isGrandOffensiveTurn('if_chaos', 9), true);
+
+  assert.equal(getBaseTurnAp('if_chaos', 1), 2);
+  assert.equal(getBaseTurnAp('if_chaos', 2), 2);
+  assert.equal(getBaseTurnAp('if_chaos', 3), 3);
+  assert.equal(getBaseTurnAp('if_chaos', 6), 3);
+  // Classic scenarios stay 2 AP on turn 3
+  assert.equal(isGrandOffensiveTurn('three_kingdoms', 3), false);
+  assert.equal(getBaseTurnAp('three_kingdoms', 3), 2);
+
+  // Stacks with elimination nextTurnBonusAp (+1) -> 4 AP on Grand Offensive turn
+  const stacked = resolveNextPlayerTurnAp(getBaseTurnAp('if_chaos', 3), 1, 0);
+  assert.equal(stacked.turnMaxAp, 4);
+  assert.equal(stacked.ap, 4);
+  assert.equal(stacked.victoryApBonusActive, true);
+});
+
+test('if_chaos Lu Zhi guaranteed Turn 5 (or early Turn 4 with >=6 cities) descent, 50% Luoyang retreat, +15/200 cap growth, and Phalanx fire halving vs Great Fire pierce', () => {
+  // Does not descend on Turn 4 if no rebel has >=6 cities
+  const normalT4 = createInitialCities('if_chaos');
+  const t4NoTrigger = checkAmbushAppearance(normalT4, 4, false, 'yellow_turban', 'if_chaos');
+  assert.equal(t4NoTrigger.triggered, false);
+
+  // Early Turn 4 descent if any rebel owns >=6 cities
+  const snowballT4 = createInitialCities('if_chaos');
+  snowballT4.xiapi.owner = 'yellow_turban';
+  snowballT4.xuchang.owner = 'yellow_turban';
+  snowballT4.luoyang.owner = 'yellow_turban';
+  snowballT4.luoyang.troops = 80;
+  snowballT4.xiangyang.owner = 'yellow_turban'; // 6 cities total
+  const earlyT4 = checkAmbushAppearance(snowballT4, 4, false, 'yellow_turban', 'if_chaos');
+  assert.equal(earlyT4.triggered, true);
+  assert.equal(earlyT4.ambushFaction, 'luzhi');
+  assert.equal(earlyT4.cities.luoyang.owner, 'luzhi');
+  assert.equal(earlyT4.cities.luoyang.troops, LUZHI_MAIN_TROOPS);
+  assert.equal(earlyT4.betrayedCityIds?.length, 2);
+  // 50% of Luoyang's 80 troops (=40) retreated to weakest adjacent yellow_turban city (ye/xuchang/xiangyang)
+  const retreatedSum =
+    earlyT4.cities.ye.troops +
+    earlyT4.cities.xuchang.troops +
+    earlyT4.cities.xiangyang.troops;
+  const origAdjacentSum =
+    snowballT4.ye.troops + snowballT4.xuchang.troops + snowballT4.xiangyang.troops;
+  assert.ok(
+    retreatedSum >= origAdjacentSum + 40 - 105,
+    'Luoyang previous garrison retreats 50% to an adjacent allied city'
+  );
+
+  // Guaranteed Turn 5 descent: vanguard takes #1 rebel's weakest city while retaining >=1 city
+  const t5Cities = createInitialCities('if_chaos');
+  t5Cities.xuchang.owner = 'lubu';
+  t5Cities.xuchang.troops = 40; // Lu Bu has 3 cities -> #1 rebel; xuchang is weakest
+  const t5Res = checkAmbushAppearance(t5Cities, 5, false, 'yellow_turban', 'if_chaos');
+  assert.equal(t5Res.triggered, true);
+  assert.equal(t5Res.ambushFaction, 'luzhi');
+  assert.equal(t5Res.cities.luoyang.owner, 'luzhi');
+  assert.equal(t5Res.cities.luoyang.troops, 135);
+  assert.equal(t5Res.cities.xuchang.owner, 'luzhi');
+  assert.equal(t5Res.cities.xuchang.troops, LUZHI_VANGUARD_TROOPS);
+  assert.equal(countTerritories(t5Res.cities).lubu, 2);
+
+  // Fallback: if all rebels only have 1 city each, vanguard takes a Luoyang-adjacent neutral city
+  const oneCityEach = createInitialCities('if_chaos');
+  oneCityEach.beiping.owner = 'neutral';
+  oneCityEach.hanzhong.owner = 'neutral';
+  oneCityEach.hefei.owner = 'neutral';
+  oneCityEach.changsha.owner = 'neutral';
+  const fallbackRes = checkAmbushAppearance(oneCityEach, 5, false, 'yellow_turban', 'if_chaos');
+  assert.equal(fallbackRes.triggered, true);
+  assert.equal(fallbackRes.betrayedCityIds?.length, 2);
+  const secondBase = fallbackRes.betrayedCityIds![1];
+  assert.ok(oneCityEach.luoyang.adjacent.includes(secondBase));
+  assert.equal(fallbackRes.cities[secondBase].owner, 'luzhi');
+  assert.equal(fallbackRes.cities[secondBase].troops, 105);
+
+  // End-of-round growth: Yellow Turban +4/city, Lu Zhi +15 capped at 200
+  const growCities = createInitialCities('if_chaos');
+  growCities.luoyang.owner = 'luzhi';
+  growCities.luoyang.troops = 190;
+  growCities.xuchang.owner = 'luzhi';
+  growCities.xuchang.troops = 120;
+  const grown = applyEndOfRoundGrowth(growCities, 'if_chaos', 'yuanshu').cities;
+  // Luoyang gets +20 (imperial) + 15 (luzhi max-troop city) -> clamped to LUZHI_CITY_TROOP_CAP (200)
+  assert.equal(grown.luoyang.troops, LUZHI_CITY_TROOP_CAP);
+  // Yellow Turban cities get +4 each
+  assert.equal(grown.ye.troops, growCities.ye.troops + 4);
+  assert.equal(grown.beiping.troops, growCities.beiping.troops + 4);
+
+  // Imperial Guard Phalanx fire halving (50%) vs [대화계] full 100% pierce
+  const fireTestCities = createInitialCities('if_chaos');
+  fireTestCities.luoyang.owner = 'luzhi';
+  fireTestCities.luoyang.troops = 100;
+  fireTestCities.ye.owner = 'yellow_turban';
+  fireTestCities.ye.troops = 80;
+  // Standard normal fire (30%) is halved against Lu Zhi -> 15% (15 troops lost)
+  const halvedFire = executeFireAttack(
+    fireTestCities,
+    'ye',
+    'luoyang',
+    0,
+    () => 0.95,
+    null
+  );
+  assert.ok(halvedFire);
+  assert.equal(halvedFire.luzhiFireHalved, true);
+  assert.equal(halvedFire.luzhiFirePierced, false);
+  assert.equal(halvedFire.lossRate, 0.15);
+  assert.equal(halvedFire.troopsLost, 15);
+
+  // Southeast Wind great fire (55%) without [대화계] is also halved -> 27.5% (28 troops lost)
+  const halvedWindFire = executeFireAttack(
+    fireTestCities,
+    'ye',
+    'luoyang',
+    0.1,
+    () => 0.95,
+    null
+  );
+  assert.ok(halvedWindFire);
+  assert.equal(halvedWindFire.luzhiFireHalved, true);
+  assert.equal(halvedWindFire.lossRate, 0.275);
+  assert.equal(halvedWindFire.troopsLost, 28);
+
+  // [대화계] holder bypasses Lu Zhi's Phalanx halving for full 45% (and 55% with Southeast Wind)
+  const piercedFire = executeFireAttack(
+    fireTestCities,
+    'ye',
+    'luoyang',
+    0,
+    () => 0.1,
+    'yellow_turban'
+  );
+  assert.ok(piercedFire);
+  assert.equal(piercedFire.luzhiFireHalved, false);
+  assert.equal(piercedFire.luzhiFirePierced, true);
+  assert.equal(piercedFire.lossRate, 0.45);
+  assert.equal(piercedFire.troopsLost, 45);
+
+  const piercedWindFire = executeFireAttack(
+    fireTestCities,
+    'ye',
+    'luoyang',
+    0.1,
+    () => 0.1,
+    'yellow_turban'
+  );
+  assert.ok(piercedWindFire);
+  assert.equal(piercedWindFire.luzhiFireHalved, false);
+  assert.equal(piercedWindFire.luzhiFirePierced, true);
+  assert.equal(piercedWindFire.lossRate, 0.55);
+  assert.equal(piercedWindFire.troopsLost, 55);
+});
+
+test('if_chaos Lu Zhi 3-AP AI prioritizes fire on adjacent >=75 rebel city (max 1/turn, 25% base / 38% vs Meng Huo), marches aggressively, and respects 200 recruit cap', () => {
+  assert.equal(getAiMaxActions('luzhi'), 3);
+  assert.equal(getAiMaxActions('lubu'), 2);
+  assert.equal(getAiMaxActions('yellow_turban'), 2);
+
+  // 1. Prioritizes fire attack when adjacent rebel city has >= 75 troops and fire not yet used
+  const aiCities = createInitialCities('if_chaos');
+  aiCities.luoyang.owner = 'luzhi';
+  aiCities.luoyang.troops = 135;
+  aiCities.ye.owner = 'yellow_turban';
+  aiCities.ye.troops = 90;
+  aiCities.changan.owner = 'lubu';
+  aiCities.changan.troops = 60;
+
+  const firePlan = planAiAction(
+    aiCities,
+    'luzhi',
+    'yellow_turban',
+    'yellow_turban',
+    'if_chaos',
+    'yuanshu',
+    'lubu',
+    false
+  );
+  assert.ok(firePlan);
+  assert.equal(firePlan.type, 'fire');
+  if (firePlan.type === 'fire') {
+    assert.equal(firePlan.fromId, 'luoyang');
+    assert.equal(firePlan.toId, 'ye');
+  }
+
+  // Execute Lu Zhi fire on normal rebel (25%) vs Meng Huo (37.5% -> 38%)
+  const normalBurn = executeLuzhiAiFire(aiCities, 'luoyang', 'ye');
+  assert.ok(normalBurn);
+  assert.equal(normalBurn.vineArmorAmplified, false);
+  assert.equal(normalBurn.lossRate, 0.25);
+  assert.equal(normalBurn.troopsLost, 23);
+
+  aiCities.changan.owner = 'menghuo';
+  aiCities.changan.troops = 100;
+  const mhBurn = executeLuzhiAiFire(aiCities, 'luoyang', 'changan');
+  assert.ok(mhBurn);
+  assert.equal(mhBurn.vineArmorAmplified, true);
+  assert.equal(mhBurn.lossRate, 0.375);
+  assert.equal(mhBurn.troopsLost, 38);
+
+  // 2. Once fire is already used this turn, Lu Zhi switches to aggressive march (not fire)
+  const secondPlan = planAiAction(
+    aiCities,
+    'luzhi',
+    'yellow_turban',
+    'yellow_turban',
+    'if_chaos',
+    'yuanshu',
+    'lubu',
+    true
+  );
+  assert.ok(secondPlan);
+  assert.equal(secondPlan.type, 'attack');
+
+  // 3. Recruit respects LUZHI_CITY_TROOP_CAP (200)
+  const capCities = createInitialCities('if_chaos');
+  capCities.luoyang.owner = 'luzhi';
+  capCities.luoyang.troops = 195;
+  const recruited = executeRecruit(capCities, 'luoyang', 'if_chaos');
+  assert.equal(recruited.cities.luoyang.troops, LUZHI_CITY_TROOP_CAP);
+  assert.equal(recruited.gained, 5);
+});
+
 
 
 

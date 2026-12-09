@@ -1,5 +1,9 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { FACTIONS, getScenarioFactionShortLabel } from '../game/data';
+import {
+  FACTIONS,
+  getScenarioFactionColor,
+  getScenarioFactionShortLabel,
+} from '../game/data';
 import {
   EMOTION_BADGES,
   EMOTION_LABELS,
@@ -77,8 +81,22 @@ export function LordPortrait({
     setSheetFailed(false);
   }, [crop?.imageUrl]);
 
-  // Dynamic border & aura styling based on emotion
-  let borderColor = crop ? crop.ringColor : seal ? seal.ringColor : '#73685c';
+  // Dynamic border & aura styling based on emotion and scenario palette
+  const scenarioPalette =
+    scenarioId === 'if_chaos' && !isNeutral
+      ? getScenarioFactionColor(faction, scenarioId)
+      : null;
+  let borderColor = scenarioPalette
+    ? faction === 'yellow_turban'
+      ? scenarioPalette.darkColor
+      : faction === 'luzhi'
+        ? '#991b1b'
+        : scenarioPalette.color
+    : crop
+      ? crop.ringColor
+      : seal
+        ? seal.ringColor
+        : '#73685c';
   let frameExtraClass = '';
   if (emotion === 'victory') {
     borderColor = '#d4a017';
@@ -87,7 +105,7 @@ export function LordPortrait({
     borderColor = '#dc2626';
     frameExtraClass = 'portrait-ring-fire';
   } else if (emotion === 'appear') {
-    borderColor = crop ? crop.ringColor : '#581c5c';
+    borderColor = faction === 'luzhi' ? '#d97706' : crop ? crop.ringColor : '#581c5c';
     frameExtraClass = 'portrait-ring-appear';
   }
 

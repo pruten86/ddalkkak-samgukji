@@ -7,6 +7,7 @@ import {
   EventModal,
   RulesModal,
   SettlementModal,
+  UpdatesModal,
 } from './components/GameModals';
 import { HallOfFameModal } from './components/HallOfFameModal';
 import { LegendBar } from './components/LegendBar';
@@ -18,9 +19,9 @@ import {
   ALL_PLAYABLE_FACTIONS,
   BASE_MAX_FIRE_USES,
   FACTIONS,
-  MAX_AP,
   SOUTHEAST_WIND_FIRE_BONUS,
   SOUTHEAST_WIND_MAX_FIRE_USES,
+  getScenarioFactionColor,
   getScenarioFactionLabel,
   getScenarioFactionShortLabel,
 } from './game/data';
@@ -36,17 +37,21 @@ import {
   createInitialGameState,
   createRedHareHalberdModal,
   executeFireAttack,
+  executeLuzhiAiFire,
   executeMarchOrTransport,
   executeRecruit,
   formatEliminationRewardMessage,
   formatGreatFireMasteryAiLog,
   formatRedHareHalberdAiLog,
   formatYellowTurbanDefeatSurrenderLog,
+  getAiMaxActions,
+  getBaseTurnAp,
   getFireApCost,
   getFireDamageRange,
   getOwnedCities,
   getTransportApCost,
   hasDefeatedAmbush,
+  isGrandOffensiveTurn,
   isMajorEliminationReward,
   planAiAction,
   reserveVictoryBonusAp,
@@ -58,12 +63,14 @@ import {
   triggerThreeTurnEvent,
 } from './game/engine';
 import {
+  LUZHI_DIALOGUES,
   pickLordLine,
   type LordReactionTrigger,
   type PortraitEmotion,
 } from './game/portraits';
 import { getScenarioConfig, normalizeScenarioId } from './game/scenarios';
 import { sound } from './game/sound';
+import { hasUnreadUpdates, markUpdatesSeen } from './game/updates';
 import type {
   ChronicleEntry,
   CityBurstEffect,
@@ -96,33 +103,53 @@ function createBootGameState(): GameState {
       : rawPhase === 'lobby'
         ? 'lobby'
         : 'splash';
-  const baseState = createInitialGameState(faction, phase, scenarioId);
+  const rawBaseState = createInitialGameState(faction, phase, scenarioId);
+  const rawTurn = params.get('turn');
+  const parsedTurn = rawTurn ? Number.parseInt(rawTurn, 10) : NaN;
+  const bootTurn = phase === 'playing' && Number.isInteger(parsedTurn) && parsedTurn >= 1 ? parsedTurn : rawBaseState.turn;
+  const bootBaseAp = getBaseTurnAp(scenarioId, bootTurn);
+  const bootGrandOffensive = isGrandOffensiveTurn(scenarioId, bootTurn);
+  const baseState: GameState =
+    bootTurn !== rawBaseState.turn
+      ? {
+          ...rawBaseState,
+          turn: bootTurn,
+          ap: bootBaseAp,
+          turnMaxAp: bootBaseAp,
+          grandOffensiveActive: bootGrandOffensive,
+        }
+      : rawBaseState;
 
   if (phase === 'playing' && params.get('ambush') === '1') {
     const ambush = scenario.ambushFaction;
-    const sampleCities: CityId[] =
-      ambush === 'yellow_turban'
-        ? ['xuchang', 'xiangyang']
-        : ambush === 'yuanshu'
-          ? ['chaisang']
-          : ambush === 'menghuo'
-            ? ['changsha']
-            : ['ye'];
     const cities = { ...baseState.cities };
-    for (const cid of sampleCities) {
-      cities[cid] = {
-        ...cities[cid],
-        owner: ambush,
-        troops: ambush === 'yellow_turban' ? 85 : ambush === 'yuanshu' ? 85 : 95,
-      };
+    if (ambush === 'luzhi') {
+      cities.luoyang = { ...cities.luoyang, owner: 'luzhi', troops: 135 };
+      cities.xuchang = { ...cities.xuchang, owner: 'luzhi', troops: 105 };
+    } else {
+      const sampleCities: CityId[] =
+        ambush === 'yellow_turban'
+          ? ['xuchang', 'xiangyang']
+          : ambush === 'yuanshu'
+            ? ['chaisang']
+            : ambush === 'menghuo'
+              ? ['changsha']
+              : ['ye'];
+      for (const cid of sampleCities) {
+        cities[cid] = {
+          ...cities[cid],
+          owner: ambush,
+          troops: ambush === 'yellow_turban' ? 85 : ambush === 'yuanshu' ? 85 : 95,
+        };
+      }
     }
     return {
       ...baseState,
       cities,
       lubuSpawned: true,
-      lubuTargetFaction: ambush === 'yuanshu' ? null : faction,
-      imperialSealHolder: ambush === 'yuanshu' ? 'yuanshu' : null,
-      redHareHalberdHolder: ambush === 'lubu' ? 'lubu' : null,
+      lubuTargetFaction: ambush === 'yuanshu' || ambush === 'luzhi' ? null : faction,
+      imperialSealHolder: ambush === 'yuanshu' ? 'yuanshu' : baseState.imperialSealHolder,
+      redHareHalberdHolder: ambush === 'lubu' ? 'lubu' : baseState.redHareHalberdHolder,
     };
   }
 
@@ -191,6 +218,8 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showHallOfFame, setShowHallOfFame] = useState(false);
+  const [showUpdates, setShowUpdates] = useState(false);
+  const [unreadUpdates, setUnreadUpdates] = useState<boolean>(() => hasUnreadUpdates());
   const [showEndTurnConfirm, setShowEndTurnConfirm] = useState(false);
   const [hasRegisteredHof, setHasRegisteredHof] = useState(false);
   const [recentHofEntry, setRecentHofEntry] = useState<HallOfFameEntry | null>(null);
@@ -448,10 +477,13 @@ export default function App() {
     const city = cur.cities[cur.selectedCityId];
     if (!city || city.owner !== cur.playerFaction) return;
 
-    const { cities: nextCities, gained } = executeRecruit(cur.cities, city.id);
+    const { cities: nextCities, gained } = executeRecruit(cur.cities, city.id, cur.scenarioId);
+    const recruitPalette = getScenarioFactionColor(cur.playerFaction, cur.scenarioId);
+    const recruitBurstColor =
+      cur.playerFaction === 'yellow_turban' ? recruitPalette.darkColor : recruitPalette.color;
     sound.playClick();
     sound.playDrum(0.028);
-    spawnBurst(city.id, 'recruit', `+${gained}`, FACTIONS[cur.playerFaction].color);
+    spawnBurst(city.id, 'recruit', `+${gained}`, recruitBurstColor);
     triggerLordReaction('victory', 'recruit', 1500);
 
     const logEntry: ChronicleEntry = {
@@ -544,13 +576,16 @@ export default function App() {
 
         if (res.kind === 'transport') {
           const usedFreeTransport = actionCost === 0;
+          const transportPalette = getScenarioFactionColor(cur.playerFaction, cur.scenarioId);
           sound.playClick();
           spawnArrow(selected.id, targetId, cur.playerFaction, res.sentTroops, 'transport');
           spawnBurst(
             targetId,
             'recruit',
             `+${res.sentTroops}`,
-            FACTIONS[cur.playerFaction].color,
+            cur.playerFaction === 'yellow_turban'
+              ? transportPalette.darkColor
+              : transportPalette.color,
             1100,
             usedFreeTransport ? { subLabel: '북벌 0 AP' } : undefined
           );
@@ -598,6 +633,9 @@ export default function App() {
                   : undefined
           : undefined;
 
+        const capturePalette = getScenarioFactionColor(cur.playerFaction, cur.scenarioId);
+        const captureBurstColor =
+          cur.playerFaction === 'yellow_turban' ? capturePalette.darkColor : capturePalette.color;
         sound.playClash();
         triggerShake();
         spawnArrow(selected.id, targetId, cur.playerFaction, res.sentTroops, 'attack');
@@ -605,7 +643,7 @@ export default function App() {
           targetId,
           battle.attackerWon ? 'capture' : 'clash',
           battle.attackerWon ? '점령!' : '격퇴됨',
-          battle.attackerWon ? FACTIONS[cur.playerFaction].color : '#a82921',
+          battle.attackerWon ? captureBurstColor : '#a82921',
           1100,
           burstSubLabel ? { subLabel: burstSubLabel } : undefined
         );
@@ -687,7 +725,7 @@ export default function App() {
             : null;
         const greatFireModal =
           greatFireUpdate.acquiredNow && outcome !== 'victory'
-            ? createGreatFireMasteryModal()
+            ? createGreatFireMasteryModal(cur.scenarioId)
             : null;
         const rewardModal = sealModal ?? redHareModal ?? greatFireModal;
         if (rewardModal) {
@@ -813,6 +851,7 @@ export default function App() {
             defenderEmotion: 'victory',
             headline: `🛡️ ${target.name} 수성 성공!`,
             subline: `${defenderCutInName} 방어 · 잔여 ${battle.remainingTroops}명`,
+            quote: battle.defenderFaction === 'luzhi' ? LUZHI_DIALOGUES.defend : undefined,
           });
         }
 
@@ -877,6 +916,11 @@ export default function App() {
         const vineArmorNotice = res.vineArmorAmplified
           ? ' 등갑군에 불길이 번져 피해가 폭증했다!'
           : '';
+        const luzhiFireNotice = res.luzhiFireHalved
+          ? ' (한실금군 방진 반감!)'
+          : res.luzhiFirePierced
+            ? ' ([대화계] 방진 관통!)'
+            : '';
         const firePresentation =
           res.grade === 'great'
             ? {
@@ -884,10 +928,14 @@ export default function App() {
                 burstColor: '#b91c1c',
                 burstDuration: 1550,
                 cutInHeadline: `🔥🔥 ${target.name} 대화재! -${lossPct}%`,
-                cutInSubline: res.vineArmorAmplified
-                  ? `등갑군에 불길이 번져 피해가 폭증했다! (-${res.troopsLost}명)`
-                  : `맹렬한 화마로 적 병력 -${res.troopsLost}명 괴멸! (${costTag})`,
-                logText: `🔥 [대화재!] ${selected.name} → ${target.name} 화공 대성공(-${lossPct}%, ${costTag})! 적 병력 ${res.troopsLost}명을 불태웠습니다!${vineArmorNotice}`,
+                cutInSubline: res.luzhiFirePierced
+                  ? `[대화계]가 노식의 금군 방진을 뚫고 작렬! (-${res.troopsLost}명 · ${costTag})`
+                  : res.luzhiFireHalved
+                    ? `한실금군 방진으로 화공 피해 반감 (-${res.troopsLost}명 · ${costTag})`
+                    : res.vineArmorAmplified
+                      ? `등갑군에 불길이 번져 피해가 폭증했다! (-${res.troopsLost}명)`
+                      : `맹렬한 화마로 적 병력 -${res.troopsLost}명 괴멸! (${costTag})`,
+                logText: `🔥 [대화재!] ${selected.name} → ${target.name} 화공 대성공(-${lossPct}%, ${costTag})! 적 병력 ${res.troopsLost}명을 불태웠습니다!${vineArmorNotice}${luzhiFireNotice}`,
                 logHighlight: 'great_fire' as const,
               }
             : res.grade === 'minor'
@@ -896,10 +944,12 @@ export default function App() {
                   burstColor: '#c9641c',
                   burstDuration: 1250,
                   cutInHeadline: `🔥 ${target.name} 화공(소규모) -${lossPct}%`,
-                  cutInSubline: res.vineArmorAmplified
-                    ? `등갑군에 불길이 번져 피해가 폭증했다! (-${res.troopsLost}명)`
-                    : `적 병력 -${res.troopsLost}명 감소 (${costTag})`,
-                  logText: `${selected.name} → ${target.name} 화공(소규모 -${lossPct}%, ${costTag})으로 적 병력 ${res.troopsLost}명을 줄였습니다.${vineArmorNotice}`,
+                  cutInSubline: res.luzhiFireHalved
+                    ? `한실금군 방진으로 화공 피해 반감 (-${res.troopsLost}명 · ${costTag})`
+                    : res.vineArmorAmplified
+                      ? `등갑군에 불길이 번져 피해가 폭증했다! (-${res.troopsLost}명)`
+                      : `적 병력 -${res.troopsLost}명 감소 (${costTag})`,
+                  logText: `${selected.name} → ${target.name} 화공(소규모 -${lossPct}%, ${costTag})으로 적 병력 ${res.troopsLost}명을 줄였습니다.${vineArmorNotice}${luzhiFireNotice}`,
                   logHighlight: res.vineArmorAmplified ? ('great_fire' as const) : ('battle' as const),
                 }
               : {
@@ -907,12 +957,22 @@ export default function App() {
                   burstColor: '#d9480f',
                   burstDuration: 1300,
                   cutInHeadline: `🔥 ${target.name} 화공 성공! -${lossPct}%`,
-                  cutInSubline: res.vineArmorAmplified
-                    ? `등갑군에 불길이 번져 피해가 폭증했다! (-${res.troopsLost}명)`
-                    : `적 병력 -${res.troopsLost}명 소멸 (${costTag})`,
-                  logText: `${selected.name} → ${target.name} 화공 성공(-${lossPct}%, ${costTag})! 적 병력 ${res.troopsLost}명을 소멸시켰습니다.${vineArmorNotice}`,
+                  cutInSubline: res.luzhiFireHalved
+                    ? `한실금군 방진으로 화공 피해 반감 (-${res.troopsLost}명 · ${costTag})`
+                    : res.vineArmorAmplified
+                      ? `등갑군에 불길이 번져 피해가 폭증했다! (-${res.troopsLost}명)`
+                      : `적 병력 -${res.troopsLost}명 소멸 (${costTag})`,
+                  logText: `${selected.name} → ${target.name} 화공 성공(-${lossPct}%, ${costTag})! 적 병력 ${res.troopsLost}명을 소멸시켰습니다.${vineArmorNotice}${luzhiFireNotice}`,
                   logHighlight: res.vineArmorAmplified ? ('great_fire' as const) : ('battle' as const),
                 };
+
+        const fireBurstSubLabel = res.luzhiFireHalved
+          ? `-${res.troopsLost}명 · 방진 반감`
+          : res.luzhiFirePierced
+            ? `-${res.troopsLost}명 · 방진 관통!`
+            : res.vineArmorAmplified
+              ? `-${res.troopsLost}명 · 등갑 1.5배`
+              : `-${res.troopsLost}명`;
 
         sound.playFire();
         triggerShake();
@@ -923,30 +983,50 @@ export default function App() {
           firePresentation.burstColor,
           firePresentation.burstDuration,
           {
-            subLabel: res.vineArmorAmplified ? `-${res.troopsLost}명 · 등갑 1.5배` : `-${res.troopsLost}명`,
-            fireGrade: res.vineArmorAmplified ? 'great' : res.grade,
+            subLabel: fireBurstSubLabel,
+            fireGrade: res.vineArmorAmplified || res.luzhiFirePierced ? 'great' : res.grade,
           }
         );
         triggerLordReaction('fire', 'fire', 1600);
         showBattleCutIn({
           kind: 'fire',
-          fireGrade: res.vineArmorAmplified ? 'great' : res.grade,
+          fireGrade: res.vineArmorAmplified || res.luzhiFirePierced ? 'great' : res.grade,
           cityName: target.name,
           attackerFaction: cur.playerFaction,
           defenderFaction: target.owner,
           attackerEmotion: 'fire',
-          defenderEmotion: 'defeat',
+          defenderEmotion: res.luzhiFireHalved ? 'defend' : 'defeat',
           headline: firePresentation.cutInHeadline,
           subline: firePresentation.cutInSubline,
+          quote: res.luzhiFireHalved ? LUZHI_DIALOGUES.defend : undefined,
         });
 
-        const logEntry: ChronicleEntry = {
-          id: uid('log'),
-          turn: cur.turn,
-          text: firePresentation.logText,
-          faction: cur.playerFaction,
-          highlight: firePresentation.logHighlight,
-        };
+        const fireLogs: ChronicleEntry[] = [
+          {
+            id: uid('log'),
+            turn: cur.turn,
+            text: firePresentation.logText,
+            faction: cur.playerFaction,
+            highlight: firePresentation.logHighlight,
+          },
+        ];
+        if (res.luzhiFireHalved) {
+          fireLogs.unshift({
+            id: uid('luzhi-fire-half'),
+            turn: cur.turn,
+            text: '🛡️ 노식의 금군 방진이 화공 피해를 절반으로 줄였습니다! (맹획 토벌 [대화계]로 관통 가능)',
+            faction: 'luzhi',
+            highlight: 'lubu',
+          });
+        } else if (res.luzhiFirePierced) {
+          fireLogs.unshift({
+            id: uid('luzhi-fire-pierce'),
+            turn: cur.turn,
+            text: '🔥 [대화계]가 노식의 금군 방진을 완벽히 관통했습니다!',
+            faction: cur.playerFaction,
+            highlight: 'great_fire',
+          });
+        }
 
         setState((prev) => ({
           ...prev,
@@ -957,7 +1037,7 @@ export default function App() {
             ? prev.firedCitiesThisTurn
             : [...prev.firedCitiesThisTurn, targetId],
           commandMode: 'idle',
-          chronicle: [logEntry, ...prev.chronicle].slice(0, 30),
+          chronicle: [...fireLogs, ...prev.chronicle].slice(0, 30),
           stats: {
             ...prev.stats,
             firesUsed: prev.stats.firesUsed + 1,
@@ -1016,7 +1096,14 @@ export default function App() {
 
       setState((prev) => ({ ...prev, activeAiFaction: aiFaction }));
 
-      for (let step = 0; step < MAX_AP; step++) {
+      const maxAiSteps = getAiMaxActions(aiFaction);
+      const stepDelay = aiFaction === 'luzhi' ? 400 : 260;
+      const aiPalette = getScenarioFactionColor(aiFaction, startSnap.scenarioId);
+      const aiBurstColor =
+        aiFaction === 'yellow_turban' ? aiPalette.darkColor : aiPalette.color;
+      let usedFireThisTurn = false;
+
+      for (let step = 0; step < maxAiSteps; step++) {
         if (aiAbortRef.current !== runToken) return;
 
         const plan = planAiAction(
@@ -1026,11 +1113,73 @@ export default function App() {
           playerFaction,
           startSnap.scenarioId,
           workingSealHolder,
-          workingRedHareHolder
+          workingRedHareHolder,
+          usedFireThisTurn
         );
         if (!plan) break;
 
-        if (plan.type === 'attack') {
+        if (plan.type === 'fire') {
+          usedFireThisTurn = true;
+          const targetCity = workingCities[plan.toId];
+          const fireRes = executeLuzhiAiFire(workingCities, plan.fromId, plan.toId);
+          if (fireRes) {
+            workingCities = fireRes.cities;
+            const lossPct = Math.round(fireRes.lossRate * 100);
+            sound.playFire();
+            triggerShake();
+            triggerLubuReaction('fire', 1400);
+            spawnBurst(
+              plan.toId,
+              'fire',
+              `노식 화공 -${lossPct}%`,
+              '#b91c1c',
+              1350,
+              {
+                subLabel: fireRes.vineArmorAmplified
+                  ? `-${fireRes.troopsLost}명 · 등갑 1.5배`
+                  : `-${fireRes.troopsLost}명`,
+                fireGrade: fireRes.vineArmorAmplified ? 'great' : 'normal',
+              }
+            );
+            if (targetCity.owner === playerFaction) {
+              triggerLordReaction(
+                'defeat',
+                'defend_lose',
+                1500,
+                '노식의 화공에 성지 병력이 큰 피해를 입었소! 전열을 수습하라!'
+              );
+            }
+            showBattleCutIn({
+              kind: 'fire',
+              fireGrade: fireRes.vineArmorAmplified ? 'great' : 'normal',
+              cityName: targetCity.name,
+              attackerFaction: 'luzhi',
+              defenderFaction: targetCity.owner,
+              attackerEmotion: 'fire',
+              defenderEmotion: 'defeat',
+              headline: `🔥 대장군 노식 화공! -${lossPct}%`,
+              subline: fireRes.vineArmorAmplified
+                ? `${targetCity.name} 등갑군에 불길 폭증! (-${fireRes.troopsLost}명)`
+                : `${targetCity.name} 반란군 병력 -${fireRes.troopsLost}명 소멸!`,
+              quote: LUZHI_DIALOGUES.fire,
+            });
+            const fireLog: ChronicleEntry = {
+              id: uid('luzhi-fire'),
+              turn: currentTurn,
+              text: `🔥 대장군 노식의 화공! ${targetCity.name}의 반란군 ${fireRes.troopsLost}명 소멸!${
+                fireRes.vineArmorAmplified ? ' (등갑군 피해 1.5배)' : ''
+              }`,
+              faction: 'luzhi',
+              highlight: 'lubu',
+            };
+            setState((prev) => ({
+              ...prev,
+              cities: workingCities,
+              chronicle: [fireLog, ...prev.chronicle].slice(0, 30),
+            }));
+            await delay(400);
+          }
+        } else if (plan.type === 'attack') {
           const fromName = workingCities[plan.fromId].name;
           const toName = workingCities[plan.toId].name;
           const res = executeMarchOrTransport(
@@ -1148,6 +1297,7 @@ export default function App() {
                   defenderEmotion: 'defeat',
                   headline: `⚔️ ${toName} 점령!`,
                   subline: `${aiCutInName} 침공 · 잔여 ${capturedTroops}명`,
+                  quote: aiFaction === 'luzhi' ? LUZHI_DIALOGUES.attack : undefined,
                 });
               } else {
                 triggerLordReaction('defend', 'defend_win', 1500);
@@ -1160,6 +1310,7 @@ export default function App() {
                   defenderEmotion: 'victory',
                   headline: `🛡️ ${toName} 수성 성공!`,
                   subline: `${playerCutInName} 방어 · 잔여 ${res.battle.remainingTroops}명`,
+                  quote: aiFaction === 'luzhi' ? LUZHI_DIALOGUES.attack : undefined,
                 });
               }
             }
@@ -1174,7 +1325,7 @@ export default function App() {
               plan.toId,
               res.battle.attackerWon ? 'capture' : 'clash',
               res.battle.attackerWon ? `${aiShortName} 점령` : '방어 성공',
-              res.battle.attackerWon ? FACTIONS[aiFaction].color : '#594b3a',
+              res.battle.attackerWon ? aiBurstColor : '#594b3a',
               950,
               aiBurstSub ? { subLabel: aiBurstSub } : undefined
             );
@@ -1249,23 +1400,23 @@ export default function App() {
               pendingYellowTurbanSurrender: workingPendingYtSurrender,
               chronicle: [...aiBattleLogs, ...prev.chronicle].slice(0, 30),
             }));
-            await delay(260);
+            await delay(stepDelay);
           }
         } else if (plan.type === 'transport') {
           const res = executeMarchOrTransport(workingCities, plan.fromId, plan.toId, plan.ratio);
           if (res) {
             spawnArrow(plan.fromId, plan.toId, aiFaction, res.sentTroops, 'transport', 460);
-            await delay(260);
+            await delay(stepDelay);
             if (aiAbortRef.current !== runToken) return;
             workingCities = res.cities;
             setState((prev) => ({ ...prev, cities: workingCities }));
           }
         } else {
-          const rec = executeRecruit(workingCities, plan.cityId);
+          const rec = executeRecruit(workingCities, plan.cityId, startSnap.scenarioId);
           workingCities = rec.cities;
-          spawnBurst(plan.cityId, 'recruit', `+${rec.gained}`, FACTIONS[aiFaction].color, 750);
+          spawnBurst(plan.cityId, 'recruit', `+${rec.gained}`, aiBurstColor, 750);
           setState((prev) => ({ ...prev, cities: workingCities }));
-          await delay(220);
+          await delay(aiFaction === 'luzhi' ? 400 : 220);
         }
 
         if (checkOutcome(workingCities, playerFaction) === 'defeat') {
@@ -1309,8 +1460,26 @@ export default function App() {
         spawnBurst(cid, 'recruit', '+6 명문', FACTIONS.yuanshao.color, 900);
       }
     }
+    for (const cid of growth.yellowTurbanBonusCities) {
+      if (!capitalBurstIds.has(cid) && growth.imperialSealBonusCityId !== cid) {
+        spawnBurst(cid, 'recruit', '+4 태평도', '#854d0e', 900);
+      }
+    }
     if (growth.imperialSealBonusCityId && !capitalBurstIds.has(growth.imperialSealBonusCityId)) {
       spawnBurst(growth.imperialSealBonusCityId, 'recruit', '+12 옥새', '#b8860b', 1050);
+    }
+    if (
+      growth.luzhiBonusCityId &&
+      growth.luzhiBonusAmount > 0 &&
+      !capitalBurstIds.has(growth.luzhiBonusCityId)
+    ) {
+      spawnBurst(
+        growth.luzhiBonusCityId,
+        'recruit',
+        `+${growth.luzhiBonusAmount} 금군`,
+        '#991b1b',
+        1050
+      );
     }
 
     const nextTurn = currentTurn + 1;
@@ -1351,7 +1520,9 @@ export default function App() {
             ? '원술 참칭!'
             : spawnedFaction === 'menghuo'
               ? '남만 봉기!'
-              : '여포 출현!';
+              : spawnedFaction === 'luzhi'
+                ? '노식 친정!'
+                : '여포 출현!';
 
       sound.playLuBuAlert();
       triggerShake();
@@ -1365,9 +1536,12 @@ export default function App() {
       turnStartLogs.push({
         id: uid('lubu-log'),
         turn: nextTurn,
-        text: `${FACTIONS[spawnedFaction].name}이 ${betrayedNames}에서 궐기했습니다! (${
-          betrayedIds.length > 1 ? `각 병력 ${ambushCheck.initialTroops}` : `병력 ${ambushCheck.initialTroops}`
-        })`,
+        text:
+          spawnedFaction === 'luzhi'
+            ? `👑 한실 토벌군 대장군 노식이 ${betrayedNames}에 친정했습니다! (낙양 135 · 선봉 105)`
+            : `${FACTIONS[spawnedFaction].name}이 ${betrayedNames}에서 궐기했습니다! (${
+                betrayedIds.length > 1 ? `각 병력 ${ambushCheck.initialTroops}` : `병력 ${ambushCheck.initialTroops}`
+              })`,
         faction: spawnedFaction,
         highlight: 'lubu',
       });
@@ -1426,8 +1600,19 @@ export default function App() {
       });
     }
 
+    const baseTurnAp = getBaseTurnAp(startSnap.scenarioId, nextTurn);
+    const grandOffensive = isGrandOffensiveTurn(startSnap.scenarioId, nextTurn);
+    if (grandOffensive) {
+      turnStartLogs.unshift({
+        id: uid('grand-off'),
+        turn: nextTurn,
+        text: '⚡ 대란 총공세 턴! 이번 턴 기본 행동력이 3 AP로 증가합니다.',
+        highlight: 'event',
+      });
+    }
+
     const apRoll = resolveNextPlayerTurnAp(
-      startSnap.maxAp,
+      baseTurnAp,
       startSnap.nextTurnBonusAp,
       eventBonusAp
     );
@@ -1452,6 +1637,7 @@ export default function App() {
       turnMaxAp: apRoll.turnMaxAp,
       nextTurnBonusAp: apRoll.nextTurnBonusAp,
       victoryApBonusActive: apRoll.victoryApBonusActive,
+      grandOffensiveActive: grandOffensive,
       fireUsesThisTurn: 0,
       maxFireUsesThisTurn: nextMaxFireUses,
       fireBonusRateThisTurn: nextFireBonusRate,
@@ -1502,6 +1688,10 @@ export default function App() {
       const cur = stateRef.current;
 
       if (e.key === 'Escape') {
+        if (showUpdates) {
+          setShowUpdates(false);
+          return;
+        }
         if (showEndTurnConfirm) {
           setShowEndTurnConfirm(false);
           return;
@@ -1538,7 +1728,8 @@ export default function App() {
         !cur.pendingEvent &&
         !showRules &&
         !showHallOfFame &&
-        !showEndTurnConfirm
+        !showEndTurnConfirm &&
+        !showUpdates
       ) {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'BUTTON' || tag === 'INPUT') return;
@@ -1548,7 +1739,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRequestEndTurn, showEndTurnConfirm, showHallOfFame, showRules, toggleMute]);
+  }, [handleRequestEndTurn, showEndTurnConfirm, showHallOfFame, showRules, showUpdates, toggleMute]);
 
   const currentScenario = useMemo(() => getScenarioConfig(state.scenarioId), [state.scenarioId]);
   const counts = useMemo(() => countTerritories(state.cities), [state.cities]);
@@ -1571,7 +1762,33 @@ export default function App() {
 
   // Stage 1: Full-screen Splash Screen
   if (state.phase === 'splash') {
-    return <SplashScreen onProceed={handleProceedFromSplash} />;
+    return (
+      <>
+        <SplashScreen
+          onProceed={handleProceedFromSplash}
+          hasUnreadUpdate={unreadUpdates}
+          disableKeyboardProceed={showUpdates}
+          onOpenUpdates={() => {
+            setShowUpdates(true);
+            markUpdatesSeen();
+            setUnreadUpdates(false);
+          }}
+        />
+        {showUpdates && (
+          <UpdatesModal
+            onClose={() => setShowUpdates(false)}
+            onJumpScenario={(targetScenario) => {
+              setShowUpdates(false);
+              markUpdatesSeen();
+              setUnreadUpdates(false);
+              const cfg = getScenarioConfig(targetScenario);
+              resetLordStatus(cfg.defaultFaction);
+              setState(createInitialGameState(cfg.defaultFaction, 'lobby', targetScenario));
+            }}
+          />
+        )}
+      </>
+    );
   }
 
   // Stage 2: Expedition Lobby Screen
@@ -1654,53 +1871,64 @@ export default function App() {
               ·
             </span>
 
-            {/* Action Point (AP) Visual Seal Pips (gold-rimmed when victory +1 AP bonus is active) */}
-            <div
-              className={`flex items-center gap-1.5 whitespace-nowrap ${
-                state.victoryApBonusActive
-                  ? 'rounded-md border border-[#e3b94f] bg-[#3f3116] px-2 py-0.5 shadow-[0_0_8px_rgba(227,185,79,0.28)]'
-                  : ''
-              }`}
-              aria-label={`남은 행동력 ${state.ap}/${state.turnMaxAp}${state.victoryApBonusActive ? ' (승전 +1)' : ''}`}
-              data-testid="hud-ap"
-              data-victory-bonus={state.victoryApBonusActive ? 'true' : 'false'}
-            >
-              <span
-                className={`text-[11px] ${
-                  state.victoryApBonusActive ? 'font-bold text-[#f7dc88]' : 'text-[#cbbca3]'
-                }`}
-              >
-                행동력
-              </span>
-              <div className="flex items-center gap-1">
-                {Array.from({ length: Math.max(state.turnMaxAp, state.ap) }).map((_, idx) => {
-                  const filled = idx < state.ap;
-                  return (
-                    <span
-                      key={idx}
-                      className={`inline-block h-3.5 w-3.5 rounded-[3px] border transition-colors ${
-                        filled
-                          ? 'border-[#f7e09e] bg-[#d4a017]'
-                          : 'border-[#6b5e4c] bg-transparent'
-                      }`}
-                      aria-hidden="true"
-                    />
-                  );
-                })}
-              </div>
-              <span
-                className={`tabular-nums font-bold ${
-                  state.victoryApBonusActive ? 'text-[#fde68a]' : 'text-[#faf3e3]'
-                }`}
-              >
-                {state.ap}/{state.turnMaxAp}
-              </span>
-              {state.victoryApBonusActive && (
-                <span className="text-[11px] font-bold text-[#f7dc88] whitespace-nowrap">
-                  · 승전 +1
-                </span>
-              )}
-            </div>
+            {/* Action Point (AP) Visual Seal Pips (highlighted during Grand Offensive or Victory +1 AP) */}
+            {(() => {
+              const apBoosted = state.victoryApBonusActive || state.grandOffensiveActive;
+              const boostTags: string[] = [];
+              if (state.grandOffensiveActive) boostTags.push('총공세');
+              if (state.victoryApBonusActive) boostTags.push('승전 +1');
+              return (
+                <div
+                  className={`flex items-center gap-1.5 whitespace-nowrap ${
+                    state.grandOffensiveActive
+                      ? 'rounded-md border border-[#f59e0b] bg-gradient-to-r from-[#591c1c] to-[#4a3210] px-2 py-0.5 shadow-[0_0_8px_rgba(245,158,11,0.32)]'
+                      : state.victoryApBonusActive
+                        ? 'rounded-md border border-[#e3b94f] bg-[#3f3116] px-2 py-0.5 shadow-[0_0_8px_rgba(227,185,79,0.28)]'
+                        : ''
+                  }`}
+                  aria-label={`남은 행동력 ${state.ap}/${state.turnMaxAp}${boostTags.length ? ` (${boostTags.join(' · ')})` : ''}`}
+                  data-testid="hud-ap"
+                  data-victory-bonus={state.victoryApBonusActive ? 'true' : 'false'}
+                  data-grand-offensive={state.grandOffensiveActive ? 'true' : 'false'}
+                >
+                  <span
+                    className={`text-[11px] ${
+                      apBoosted ? 'font-bold text-[#fde68a]' : 'text-[#cbbca3]'
+                    }`}
+                  >
+                    행동력
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {Array.from({ length: Math.max(state.turnMaxAp, state.ap) }).map((_, idx) => {
+                      const filled = idx < state.ap;
+                      return (
+                        <span
+                          key={idx}
+                          className={`inline-block h-3.5 w-3.5 rounded-[3px] border transition-colors ${
+                            filled
+                              ? 'border-[#f7e09e] bg-[#d4a017]'
+                              : 'border-[#6b5e4c] bg-transparent'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      );
+                    })}
+                  </div>
+                  <span
+                    className={`tabular-nums font-bold ${
+                      apBoosted ? 'text-[#fef08a]' : 'text-[#faf3e3]'
+                    }`}
+                  >
+                    {state.ap}/{state.turnMaxAp}
+                  </span>
+                  {boostTags.length > 0 && (
+                    <span className="text-[11px] font-bold text-[#fde68a] whitespace-nowrap">
+                      · {boostTags.join(' · ')}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Right: Hall of Fame + Compact Utility Icon Buttons */}

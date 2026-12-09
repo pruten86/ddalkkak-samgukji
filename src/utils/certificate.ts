@@ -1,4 +1,9 @@
-import { FACTIONS, VICTORY_RANK_STYLES, getScenarioFactionLabel } from '../game/data';
+import {
+  FACTIONS,
+  VICTORY_RANK_STYLES,
+  getScenarioFactionColor,
+  getScenarioFactionLabel,
+} from '../game/data';
 import {
   PORTRAIT_CROPS,
   PORTRAIT_SEALS,
@@ -47,7 +52,7 @@ export function formatShareText(data: CertificateData): string {
   const scenario = getScenarioConfig(normalizeScenarioId(data.scenarioId));
   const faction = FACTIONS[data.factionId];
   const factionShareLabel =
-    scenario.id === 'warlords_195' && data.factionId === 'wei'
+    scenario.id === 'if_chaos' || (scenario.id === 'warlords_195' && data.factionId === 'wei')
       ? getScenarioFactionLabel(data.factionId, scenario.id)
       : `${faction.shortName} · ${faction.ruler}`;
   const ambushText = data.lubuDefeated
@@ -141,8 +146,8 @@ export function generateCertificateCanvas(
 
   const displayName = resolveDisplayNickname(data.nickname);
   const scenario = getScenarioConfig(normalizeScenarioId(data.scenarioId));
-  const faction = FACTIONS[data.factionId];
-  const ambushFaction = FACTIONS[scenario.ambushFaction];
+  const factionPalette = getScenarioFactionColor(data.factionId, scenario.id);
+  const ambushPalette = getScenarioFactionColor(scenario.ambushFaction, scenario.id);
   const serifFont = "'Noto Serif KR', 'Batang', Georgia, serif";
   const sansFont = "'IBM Plex Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif";
 
@@ -312,7 +317,7 @@ export function generateCertificateCanvas(
 
   // Faction color ribbon pill on left side of hero block
   drawRoundedRect(ctx, 118, heroY + 28, 12, 128, 6);
-  ctx.fillStyle = faction.color;
+  ctx.fillStyle = factionPalette.color;
   ctx.fill();
 
   // Circular Lord Portrait (from matching portrait sheet, with Hanja seal fallback)
@@ -369,14 +374,15 @@ export function generateCertificateCanvas(
   // Crisp faction-colored portrait ring
   ctx.beginPath();
   ctx.arc(avatarCx, avatarCy, avatarR, 0, Math.PI * 2);
-  ctx.strokeStyle = faction.color;
+  ctx.strokeStyle =
+    data.factionId === 'yellow_turban' ? factionPalette.darkColor : factionPalette.color;
   ctx.lineWidth = 4.5;
   ctx.stroke();
 
   const textStartX = 286;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = faction.darkColor;
+  ctx.fillStyle = factionPalette.darkColor;
   ctx.font = `700 26px ${sansFont}`;
   ctx.fillText(
     `${scenario.name} · ${getScenarioFactionLabel(data.factionId, scenario.id)}`,
@@ -446,8 +452,8 @@ export function generateCertificateCanvas(
     {
       label: scenario.ambushDefeatLabel,
       value: data.lubuDefeated ? '토벌 완료 (+1,500)' : data.lubuSpawned ? '미토벌' : '미출현',
-      accent: data.lubuDefeated ? ambushFaction.darkColor : '#5e503f',
-      highlightBg: data.lubuDefeated ? ambushFaction.softBg : undefined,
+      accent: data.lubuDefeated ? ambushPalette.darkColor : '#5e503f',
+      highlightBg: data.lubuDefeated ? ambushPalette.softBg : undefined,
     },
   ];
 
@@ -460,7 +466,7 @@ export function generateCertificateCanvas(
     drawRoundedRect(ctx, x, y, cardW, cardH, 12);
     ctx.fillStyle = card.highlightBg ?? 'rgba(247, 239, 221, 0.94)';
     ctx.fill();
-    ctx.strokeStyle = data.lubuDefeated && idx === 3 ? ambushFaction.color : '#d1be9a';
+    ctx.strokeStyle = data.lubuDefeated && idx === 3 ? ambushPalette.color : '#d1be9a';
     ctx.lineWidth = 2;
     ctx.stroke();
 

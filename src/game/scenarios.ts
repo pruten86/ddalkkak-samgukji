@@ -8,6 +8,7 @@ export const SCENARIO_ORDER: readonly ScenarioId[] = [
   'anti_dongzhuo',
   'warlords_195',
   'late_three_kingdoms',
+  'if_chaos',
 ] as const;
 
 export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
@@ -119,6 +120,38 @@ export const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
       chaisang: { owner: 'luxun', troops: 55 },
     },
   },
+  if_chaos: {
+    id: 'if_chaos',
+    year: 0,
+    name: 'IF · 천하대란',
+    tabLabel: 'IF · 천하대란',
+    filterLabel: '천하대란',
+    difficultyTag: '고난도 ★',
+    description:
+      '천하를 어지럽힌 4대 반란 군주의 격돌! 라이벌을 멸망시켜 유물과 비기를 흡수하고, 대장군 노식의 한실 최정예 토벌군을 격파하라.',
+    majorFactions: ['lubu', 'yellow_turban', 'yuanshu', 'menghuo'],
+    defaultFaction: 'lubu',
+    ambushFaction: 'luzhi',
+    ambushTitle: '한실 토벌군 친정',
+    ambushStatusLabel: '👑 노식 친정 중',
+    ambushDefeatLabel: '노식 토벌',
+    capitalCityIds: ['luoyang'],
+    capitalSupplyPerTurn: 20,
+    capitalDefenseBonus: 0.1,
+    startingCities: {
+      ye: { owner: 'yellow_turban', troops: 70 },
+      beiping: { owner: 'yellow_turban', troops: 55 },
+      changan: { owner: 'lubu', troops: 70 },
+      hanzhong: { owner: 'lubu', troops: 55 },
+      jianye: { owner: 'yuanshu', troops: 70 },
+      hefei: { owner: 'yuanshu', troops: 55 },
+      jiangling: { owner: 'menghuo', troops: 70 },
+      changsha: { owner: 'menghuo', troops: 55 },
+    },
+    neutralTroopOverrides: {
+      luoyang: 85,
+    },
+  },
 };
 
 export function isScenarioId(value: unknown): value is ScenarioId {
@@ -126,7 +159,8 @@ export function isScenarioId(value: unknown): value is ScenarioId {
     value === 'three_kingdoms' ||
     value === 'anti_dongzhuo' ||
     value === 'warlords_195' ||
-    value === 'late_three_kingdoms'
+    value === 'late_three_kingdoms' ||
+    value === 'if_chaos'
   );
 }
 

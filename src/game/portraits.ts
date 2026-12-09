@@ -31,6 +31,10 @@ export const LATE3K_PORTRAIT_SHEET_URL = '/portraits-late3k.png';
 export const LATE3K_PORTRAIT_SHEET_WIDTH = 1024;
 export const LATE3K_PORTRAIT_SHEET_HEIGHT = 1024;
 
+export const LUZHI_PORTRAIT_URL = '/portrait-luzhi.png';
+export const LUZHI_PORTRAIT_WIDTH = 512;
+export const LUZHI_PORTRAIT_HEIGHT = 512;
+
 export interface PortraitCropConfig {
   /** Source artwork path inside /public */
   imageUrl: string;
@@ -248,6 +252,17 @@ export const PORTRAIT_CROPS: Record<SpritePortraitFactionId, PortraitCropConfig>
     backdropColor: '#f3e5c8',
     rulerName: '맹획',
   }),
+  luzhi: createSheetCrop({
+    imageUrl: LUZHI_PORTRAIT_URL,
+    sheetWidth: LUZHI_PORTRAIT_WIDTH,
+    sheetHeight: LUZHI_PORTRAIT_HEIGHT,
+    cx: 266,
+    cy: 226,
+    cropSize: 420,
+    ringColor: '#c27803',
+    backdropColor: '#f4ebd4',
+    rulerName: '노식',
+  }),
 };
 
 /**
@@ -379,6 +394,15 @@ export const PORTRAIT_SEALS: Record<SealPortraitFactionId, PortraitSealConfig> =
     glyphColor: '#fff7eb',
     innerBorderColor: 'rgba(255, 238, 212, 0.6)',
     rulerName: '맹획',
+  },
+  luzhi: {
+    hanja: '盧',
+    bgColor: '#d97706',
+    darkColor: '#78350f',
+    ringColor: '#c27803',
+    glyphColor: '#fef3c7',
+    innerBorderColor: 'rgba(254, 240, 138, 0.72)',
+    rulerName: '노식',
   },
 };
 
@@ -781,7 +805,162 @@ export const LORD_DIALOGUES: Record<PlayableFactionId, Record<LordReactionTrigge
       '등갑군마저 재로 돌아갔다! 오나라 대도독의 이름을 천하에 새겼노라!',
     ],
   },
+  lubu: {
+    idle: [
+      '적토마와 방천화극이 내 손에 있거늘, 감히 누가 앞을 막는가!',
+      '징병에 얽매이지 마라. 천하무쌍의 무위로 적의 성문을 부숴라!',
+      '다른 반란 군주들을 꺾고 유물과 비기를 모조리 내 손에 넣으마!',
+    ],
+    recruit: [
+      '비장군의 이름 아래 맹장들이 모여들었구나! 곧장 출격하라!',
+      '병력이 갖춰졌다. 적토마의 말발굽 아래 중원을 짓밟으리라!',
+    ],
+    attack_win: [
+      '하하하! 천하무쌍 방천화극 앞에 설 자는 없다!',
+      '단숨에 성문을 뚫었다! 다음 먹잇감을 찾아 진군하라!',
+    ],
+    attack_lose: [
+      '제법 버티는군… 방천화극을 다시 쥐고 두 배로 짓밟아 주마!',
+      '잠시 물러설 뿐, 이 여포가 두 번 패할 줄 알았더냐!',
+    ],
+    defend_win: [
+      '감히 여포의 성을 노리다니 목숨이 아깝지 않은 모양이군!',
+      '적의 공세를 단칼에 꺾었다! 즉시 역습을 준비하라!',
+    ],
+    defend_lose: [
+      '내 성지를 빼앗다니… 적토마를 몰아 당장 되찾아 오겠다!',
+      '잠시 방심했을 뿐이다. 피의 대가를 치르게 해주마!',
+    ],
+    fire: [
+      '화염 속에 흩어지는 적진을 방천화극으로 베어 넘겨라!',
+      '불길로 성벽을 흔들어 놓았다! 지금이 돌격할 때다!',
+    ],
+    lubu_spawn: [
+      '한실 대장군 노식이 금군을 이끌고 친정했군! 정면으로 맞붙어 꺾어주마!',
+    ],
+    lubu_defeated: [
+      '대한의 금군마저 내 방천화극 아래 쓰러졌다! 이제 천하는 내 것이다!',
+    ],
+  },
+  yellow_turban: {
+    idle: [
+      '창천은 이미 죽었으니 황천이 서리라! 태평도의 물결로 천하를 덮어라!',
+      '매 턴 모든 성지에 백성들이 스스로 모여드니, 넓게 퍼져 천하를 삼키자!',
+      '노란 깃발이 닿는 곳마다 대한의 낡은 질서는 무너질 것이다!',
+    ],
+    recruit: [
+      '태평도의 부름에 수만 의병이 구름처럼 몰려들었노라!',
+      '억눌린 백성들이 모두 노란 두건을 두르고 일어섰다!',
+    ],
+    attack_win: [
+      '황천의 뜻이 이루어졌노라! 또 하나의 성지가 태평도에 귀의했다!',
+      '거대한 물결을 막을 성벽은 없다! 쉬지 말고 전진하라!',
+    ],
+    attack_lose: [
+      '비록 잠시 꺾였으나, 태평도의 군세는 매 턴 다시 불어난다!',
+      '병력을 다시 모아 끝없는 물결로 성문을 열어젖히리라!',
+    ],
+    defend_win: [
+      '신도들의 굳건한 신념이 적의 공세를 물리쳤노라!',
+      '황건의 깃발은 결코 꺾이지 않는다! 즉시 반격하라!',
+    ],
+    defend_lose: [
+      '성지를 잃었으나 태평도의 불씨는 꺼지지 않는다! 반드시 되찾으리라!',
+      '물러난 땅에 다시 노란 깃발을 꽂아 주겠다!',
+    ],
+    fire: [
+      '하늘의 불길이 적진을 태워 황천의 위엄을 드러냈노라!',
+      '화염에 흔들리는 적군을 태평도의 대군으로 덮쳐라!',
+    ],
+    lubu_spawn: [
+      '대장군 노식이 관군을 이끌고 들이닥쳤다! 황건의 대군으로 포위하라!',
+    ],
+    lubu_defeated: [
+      '한실 토벌군 노식을 마침내 격파했다! 이제 황천의 시대가 열렸노라!',
+    ],
+  },
+  yuanshu: {
+    idle: [
+      '전국옥새가 내 손에 있노라! 천명을 받은 중나라의 위엄으로 천하를 평정하리라!',
+      '옥새의 수호로 굳건히 버티며 매 턴 본진 병력을 불려 패권을 쥐어라!',
+      '감히 황제의 앞길을 가로막는 무리는 모두 역적으로 다스리겠다!',
+    ],
+    recruit: [
+      '짐의 칙령에 따라 장병들이 속속 집결하였구나!',
+      '옥새의 위광 아래 군세가 날로 번성하는도다!',
+    ],
+    attack_win: [
+      '당연한 결과다! 중나라 황제의 군대에 항거할 자가 누구냐!',
+      '또 하나의 성지가 짐의 발아래 무릎을 꿇었구나!',
+    ],
+    attack_lose: [
+      '무례한 놈들! 옥새의 위엄을 얕본 죄를 곧 묻겠다!',
+      '잠시 물러나 본진의 병력을 불린 뒤 다시 짓밟아 주마!',
+    ],
+    defend_win: [
+      '옥새가 수호하는 짐의 성벽을 어찌 감히 넘보느냐!',
+      '어리석은 침공을 완벽히 물리쳤다! 당장 반격하라!',
+    ],
+    defend_lose: [
+      '감히 짐의 영토를 건드리다니! 전군을 동원해 되찾아라!',
+      '치욕이로다! 빼앗긴 성지를 즉시 수복하고 적의 목을 베어라!',
+    ],
+    fire: [
+      '천자의 불길로 불충한 역적들을 재로 만들어라!',
+      '화공으로 적의 방어선을 무너뜨렸다! 승기가 짐에게 기울었노라!',
+    ],
+    lubu_spawn: [
+      '노식이 감히 황실을 사칭해 친정했군! 진짜 옥새의 주인이 누구인지 보여주마!',
+    ],
+    lubu_defeated: [
+      '노식의 금군마저 짐의 발아래 엎드렸다! 이제 중나라가 천하를 다스리노라!',
+    ],
+  },
+  menghuo: {
+    idle: [
+      '남만의 무적 등갑군 앞에 창칼은 통하지 않는다! 불길만 경계하며 밀고 나가라!',
+      '철벽 같은 등갑 방어로 버티고 거센 역습으로 중원을 집어삼키자!',
+      '중원의 놈들이 화공을 쓰기 전에 등갑군으로 단숨에 밟아 버리자!',
+    ],
+    recruit: [
+      '남만의 용맹한 등갑 전사들이 함성을 지르며 모였다!',
+      '무적 등갑군의 대열이 더욱 두터워졌구나! 앞으로 돌격하라!',
+    ],
+    attack_win: [
+      '크하하하! 등갑군의 돌격을 막을 성문은 천하에 없다!',
+      '남만의 힘을 보았느냐! 중원 땅을 전부 내 것으로 만들겠다!',
+    ],
+    attack_lose: [
+      '제법 단단한 놈들이군! 하지만 등갑군은 몇 번이고 다시 일어선다!',
+      '칠종칠금이라도 물러서지 않는다! 다시 쳐들어가 뚫어 버리자!',
+    ],
+    defend_win: [
+      '하하하! 화살도 창칼도 등갑에는 흠집조차 못 낸다!',
+      '철벽 등갑 수비 성공! 이제 남만군의 반격을 맛보여 주마!',
+    ],
+    defend_lose: [
+      '성지를 내주다니 분하다! 등갑군을 재정비해 당장 되찾겠다!',
+      '불길만 조심하면 질 리 없다! 곧바로 반격해 수복하리라!',
+    ],
+    fire: [
+      '남만도 불을 다룰 줄 안다! 적진을 불태우고 등갑군으로 덮쳐라!',
+      '화염에 흔들리는 적을 단숨에 짓밟아 버리자!',
+    ],
+    lubu_spawn: [
+      '한실 대장군 노식이 화공까지 들고 나왔다! 등갑군, 속전속결로 격파하라!',
+    ],
+    lubu_defeated: [
+      '대한의 금군마저 등갑군 앞에 무릎 꿇었다! 남만왕이 천하의 주인이다!',
+    ],
+  },
 };
+
+export const LUZHI_DIALOGUES = {
+  appear: '역적 무리들아! 대한의 금군이 천자의 명을 받들어 친정하였다!',
+  attack: '황실의 이름으로 역도를 토벌하라!',
+  fire: '금군 화시(火矢) 일제 사격! 적진을 불태워라!',
+  defend: '한실의 방진은 결코 무너지지 않는다!',
+} as const;
 
 export const AMBUSH_TAUNT_LINES: Record<
   AmbushFactionId,
@@ -810,6 +989,10 @@ export const AMBUSH_TAUNT_LINES: Record<
       '“크하하하! 남만의 무적 등갑군이 왔다! 창칼 따위론 우리 갑옷에 흠집도 못 낼걸!”',
     againstRival:
       '“중원 놈들이 싸우는 틈에 남만왕 맹획이 성을 차지한다! 등갑군 앞으로!”',
+  },
+  luzhi: {
+    againstPlayer: `“${LUZHI_DIALOGUES.appear}”`,
+    againstRival: `“${LUZHI_DIALOGUES.appear}”`,
   },
 };
 

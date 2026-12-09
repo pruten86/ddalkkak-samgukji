@@ -1,4 +1,4 @@
-import { FACTIONS, getScenarioFactionShortLabel } from '../game/data';
+import { getScenarioFactionColor, getScenarioFactionShortLabel } from '../game/data';
 import { getScenarioConfig } from '../game/scenarios';
 import type { CityState, FactionId, PlayableFactionId, ScenarioId } from '../game/types';
 
@@ -44,7 +44,7 @@ export function LegendBar({
       <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {legendFactions.map((fid) => {
-            const f = FACTIONS[fid];
+            const palette = getScenarioFactionColor(fid, scenarioId);
             const isPlayer = fid === playerFaction;
             const isAmbush = fid === scenario.ambushFaction;
             const hasSeal = imperialSealHolder === fid;
@@ -59,8 +59,14 @@ export function LegendBar({
                 <span
                   className="inline-block h-3 w-3 shrink-0 rounded-[3px] border"
                   style={{
-                    backgroundColor: f.color,
-                    borderColor: fid === 'yellow_turban' ? '#8a5a00' : 'rgba(0, 0, 0, 0.25)',
+                    background: palette.isImperialGold
+                      ? 'linear-gradient(135deg, #fef08a 0%, #d97706 48%, #78350f 100%)'
+                      : palette.color,
+                    borderColor: palette.isImperialGold
+                      ? '#991b1b'
+                      : fid === 'yellow_turban'
+                        ? palette.borderColor
+                        : 'rgba(0, 0, 0, 0.25)',
                   }}
                   aria-hidden="true"
                 />
@@ -69,9 +75,9 @@ export function LegendBar({
                   style={{
                     color:
                       fid === 'yellow_turban'
-                        ? '#2c1b00'
+                        ? '#261900'
                         : isAmbush
-                          ? f.darkColor
+                          ? palette.darkColor
                           : '#231f1a',
                   }}
                 >

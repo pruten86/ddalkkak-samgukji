@@ -14,6 +14,7 @@ export interface BattleCutInData {
   defenderEmotion: PortraitEmotion;
   headline: string;
   subline: string;
+  quote?: string;
 }
 
 interface BattleCutInProps {
@@ -141,6 +142,11 @@ export function BattleCutIn({
           <p className="mt-0.5 truncate text-[11px] font-medium text-[#d8cab0]">
             {cutIn.subline}
           </p>
+          {cutIn.quote && (
+            <p className="mt-0.5 truncate text-[10.5px] font-semibold italic text-[#fde68a]">
+              “{cutIn.quote}”
+            </p>
+          )}
         </div>
 
         {/* Right: Defender Portrait */}

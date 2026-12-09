@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ALL_CITY_IDS, FACTIONS, getScenarioFactionShortLabel } from '../game/data';
+import {
+  ALL_CITY_IDS,
+  getScenarioFactionColor,
+  getScenarioFactionShortLabel,
+} from '../game/data';
 import { getCombatForecast, getTransportApCost } from '../game/engine';
 import { getScenarioConfig } from '../game/scenarios';
 import type {
@@ -276,6 +280,13 @@ export function StrategyMap({
             <stop offset="100%" stopColor="#7d9ba1" stopOpacity="0.34" />
           </linearGradient>
 
+          {/* Imperial Gold Metallic Gradient for Han Expeditionary Force (Lu Zhi) */}
+          <linearGradient id="imperialGoldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#fef08a" />
+            <stop offset="48%" stopColor="#d97706" />
+            <stop offset="100%" stopColor="#78350f" />
+          </linearGradient>
+
           {/* Arrowhead marker */}
           <marker
             id="march-arrowhead"
@@ -475,7 +486,9 @@ export function StrategyMap({
             const to = cities[arrow.toId];
             const mx = (from.x + to.x) / 2;
             const my = (from.y + to.y) / 2 - 22;
-            const fColor = FACTIONS[arrow.faction].color;
+            const palette = getScenarioFactionColor(arrow.faction, scenarioId);
+            const fColor = palette.color;
+            const isYellowTurban = arrow.faction === 'yellow_turban';
             return (
               <g key={arrow.id}>
                 <path
@@ -489,10 +502,10 @@ export function StrategyMap({
                 <path
                   d={`M ${from.x} ${from.y} Q ${mx} ${my} ${to.x} ${to.y}`}
                   fill="none"
-                  stroke={arrow.faction === 'yellow_turban' ? '#8a5a00' : fColor}
-                  strokeWidth={arrow.faction === 'yellow_turban' ? '6.2' : '0'}
+                  stroke={isYellowTurban ? palette.borderColor : fColor}
+                  strokeWidth={isYellowTurban ? '6.2' : '0'}
                   strokeLinecap="round"
-                  opacity={arrow.faction === 'yellow_turban' ? '0.65' : '0'}
+                  opacity={isYellowTurban ? '0.65' : '0'}
                 />
                 <path
                   d={`M ${from.x} ${from.y} Q ${mx} ${my} ${to.x} ${to.y}`}
@@ -512,15 +525,21 @@ export function StrategyMap({
                     width="44"
                     height="19"
                     rx="4"
-                    fill={fColor}
-                    stroke={arrow.faction === 'yellow_turban' ? '#8a5a00' : '#faf3e3'}
+                    fill={palette.isImperialGold ? 'url(#imperialGoldGrad)' : fColor}
+                    stroke={
+                      palette.isImperialGold
+                        ? '#991b1b'
+                        : isYellowTurban
+                          ? palette.borderColor
+                          : '#faf3e3'
+                    }
                     strokeWidth="1.5"
                   />
                   <text
                     x="0"
                     y="3"
                     textAnchor="middle"
-                    fill={arrow.faction === 'yellow_turban' ? '#2c1b00' : '#ffffff'}
+                    fill={palette.textColor}
                     fontSize="11"
                     fontWeight="800"
                     className="tabular-nums"
@@ -537,7 +556,9 @@ export function StrategyMap({
         <g>
           {ALL_CITY_IDS.map((id) => {
             const city = cities[id];
-            const faction = FACTIONS[city.owner];
+            const palette = getScenarioFactionColor(city.owner, scenarioId);
+            const isImperialGold = palette.isImperialGold;
+            const isYellowTurban = city.owner === 'yellow_turban';
             const isSelected = selectedCityId === id;
             const targetMeta = validTargets.get(id);
             const isImperial = scenario.capitalCityIds.includes(id);
@@ -684,38 +705,50 @@ export function StrategyMap({
                   cx="0"
                   cy="0"
                   r={radius}
-                  fill={faction.color}
+                  fill={isImperialGold ? 'url(#imperialGoldGrad)' : palette.color}
                   stroke={
-                    city.owner === 'yellow_turban'
-                      ? '#8a5a00'
-                      : isImperial
-                        ? '#f7dc88'
-                        : '#faf3e3'
+                    isImperialGold
+                      ? '#991b1b'
+                      : isYellowTurban
+                        ? palette.borderColor
+                        : isImperial
+                          ? '#f7dc88'
+                          : '#faf3e3'
                   }
                   strokeWidth={
-                    city.owner === 'yellow_turban'
+                    isImperialGold
                       ? isMobile
-                        ? 3
-                        : 2.6
-                      : isMobile
-                        ? isImperial
-                          ? 2.8
-                          : 2.5
-                        : isImperial
-                          ? 2.4
-                          : 2.2
+                        ? 3.4
+                        : 2.9
+                      : isYellowTurban
+                        ? isMobile
+                          ? 3
+                          : 2.6
+                        : isMobile
+                          ? isImperial
+                            ? 2.8
+                            : 2.5
+                          : isImperial
+                            ? 2.4
+                            : 2.2
                   }
                 />
 
-                {/* Subtle inner fortress ring */}
+                {/* Subtle inner fortress ring (imperial gold double-border for Lu Zhi) */}
                 <circle
                   cx="0"
                   cy="0"
-                  r={radius - 3.5}
+                  r={isImperialGold ? radius - 3.2 : radius - 3.5}
                   fill="none"
-                  stroke={city.owner === 'yellow_turban' ? '#8a5a00' : '#ffffff'}
-                  strokeWidth="0.85"
-                  strokeOpacity={city.owner === 'yellow_turban' ? '0.45' : '0.4'}
+                  stroke={
+                    isImperialGold
+                      ? '#fde047'
+                      : isYellowTurban
+                        ? palette.borderColor
+                        : '#ffffff'
+                  }
+                  strokeWidth={isImperialGold ? '1.6' : '0.85'}
+                  strokeOpacity={isImperialGold ? '0.96' : isYellowTurban ? '0.45' : '0.4'}
                 />
 
                 {/* Troop Count inside Node */}
@@ -723,17 +756,24 @@ export function StrategyMap({
                   x="0"
                   y={troopTextY}
                   textAnchor="middle"
-                  fill={city.owner === 'yellow_turban' ? '#2c1b00' : '#ffffff'}
+                  fill={palette.textColor}
                   fontSize={troopFontSize}
-                  fontWeight={city.owner === 'yellow_turban' || isMobile ? '800' : '700'}
+                  fontWeight={isYellowTurban || isImperialGold || isMobile ? '800' : '700'}
                   className="tabular-nums font-bold"
                   style={{
                     paintOrder: 'stroke',
-                    stroke:
-                      city.owner === 'yellow_turban'
-                        ? 'rgba(255, 247, 212, 0.72)'
+                    stroke: isYellowTurban
+                      ? 'rgba(255, 249, 224, 0.78)'
+                      : isImperialGold
+                        ? 'rgba(28, 18, 6, 0.84)'
                         : 'rgba(0,0,0,0.42)',
-                    strokeWidth: isMobile ? '2.6px' : '2px',
+                    strokeWidth: isImperialGold
+                      ? isMobile
+                        ? '3px'
+                        : '2.5px'
+                      : isMobile
+                        ? '2.6px'
+                        : '2px',
                   }}
                 >
                   {city.troops}
