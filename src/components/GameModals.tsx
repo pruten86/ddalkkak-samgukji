@@ -1174,6 +1174,28 @@ export function UpdatesModal({ onClose, onJumpScenario }: UpdatesModalProps) {
                     : 'border-[#ddd0b6] bg-[#f4ebd8]'
                 }`}
               >
+                {entry.bannerImage && (
+                  <button
+                    type="button"
+                    data-testid={`btn-update-banner-${entry.version}`}
+                    onClick={() => {
+                      if (entry.jumpScenarioId && onJumpScenario) {
+                        sound.playSplashStart();
+                        onJumpScenario(entry.jumpScenarioId);
+                      }
+                    }}
+                    aria-label={`${entry.title} — ${entry.jumpLabel ?? '바로 출정'}`}
+                    className="group relative mb-3 block aspect-[16/9] w-full cursor-pointer overflow-hidden rounded-md border border-[#d4a017]/85 bg-[#1b140d] shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8f1d1d]"
+                  >
+                    <img
+                      src={entry.bannerImage}
+                      alt={entry.title}
+                      draggable={false}
+                      className="block h-full w-full select-none object-cover transition-transform duration-200 group-hover:scale-[1.015]"
+                    />
+                  </button>
+                )}
+
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span
                     className={`rounded px-2 py-0.5 font-display text-[11px] font-black tracking-wide ${

@@ -1762,10 +1762,20 @@ export default function App() {
 
   // Stage 1: Full-screen Splash Screen
   if (state.phase === 'splash') {
+    const handleJumpToScenario = (targetScenario: ScenarioId) => {
+      setShowUpdates(false);
+      markUpdatesSeen();
+      setUnreadUpdates(false);
+      const cfg = getScenarioConfig(targetScenario);
+      resetLordStatus(cfg.defaultFaction);
+      setState(createInitialGameState(cfg.defaultFaction, 'lobby', targetScenario));
+    };
+
     return (
       <>
         <SplashScreen
           onProceed={handleProceedFromSplash}
+          onJumpScenario={handleJumpToScenario}
           hasUnreadUpdate={unreadUpdates}
           disableKeyboardProceed={showUpdates}
           onOpenUpdates={() => {
@@ -1777,14 +1787,7 @@ export default function App() {
         {showUpdates && (
           <UpdatesModal
             onClose={() => setShowUpdates(false)}
-            onJumpScenario={(targetScenario) => {
-              setShowUpdates(false);
-              markUpdatesSeen();
-              setUnreadUpdates(false);
-              const cfg = getScenarioConfig(targetScenario);
-              resetLordStatus(cfg.defaultFaction);
-              setState(createInitialGameState(cfg.defaultFaction, 'lobby', targetScenario));
-            }}
+            onJumpScenario={handleJumpToScenario}
           />
         )}
       </>

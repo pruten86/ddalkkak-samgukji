@@ -1,9 +1,16 @@
-import { useEffect, useState, type CSSProperties } from 'react';
-import { Bell } from 'lucide-react';
+import { useEffect, useState, type CSSProperties, type MouseEvent } from 'react';
+import { Bell, X } from 'lucide-react';
 import { sound } from '../game/sound';
+import type { ScenarioId } from '../game/types';
+import {
+  PROMO_V23_BANNER_URL,
+  hidePromoBannerForToday,
+  isPromoBannerHidden,
+} from '../game/updates';
 
 interface SplashScreenProps {
   onProceed: () => void;
+  onJumpScenario?: (scenarioId: ScenarioId) => void;
   hasUnreadUpdate?: boolean;
   onOpenUpdates?: () => void;
   disableKeyboardProceed?: boolean;
@@ -98,12 +105,14 @@ function getIsPcLayout(): boolean {
 
 export function SplashScreen({
   onProceed,
+  onJumpScenario,
   hasUnreadUpdate = false,
   onOpenUpdates,
   disableKeyboardProceed = false,
 }: SplashScreenProps) {
   const [isPc, setIsPc] = useState<boolean>(() => getIsPcLayout());
   const [fading, setFading] = useState(false);
+  const [showPromoPopup, setShowPromoPopup] = useState<boolean>(() => !isPromoBannerHidden());
 
   useEffect(() => {
     const updateLayout = () => setIsPc(getIsPcLayout());
@@ -126,9 +135,45 @@ export function SplashScreen({
     }, 180);
   };
 
+  const handlePromoBannerJump = (e: MouseEvent) => {
+    e.stopPropagation();
+    if (fading) return;
+    sound.playSplashStart();
+    setShowPromoPopup(false);
+    if (onJumpScenario) {
+      setFading(true);
+      window.setTimeout(() => {
+        onJumpScenario('if_chaos');
+      }, 150);
+    } else {
+      triggerProceed();
+    }
+  };
+
+  const handleHidePromoToday = (e: MouseEvent) => {
+    e.stopPropagation();
+    sound.playClick();
+    hidePromoBannerForToday();
+    setShowPromoPopup(false);
+  };
+
+  const handleClosePromo = (e: MouseEvent) => {
+    e.stopPropagation();
+    sound.playClick();
+    setShowPromoPopup(false);
+  };
+
   useEffect(() => {
-    if (disableKeyboardProceed) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (showPromoPopup) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          sound.playClick();
+          setShowPromoPopup(false);
+        }
+        return;
+      }
+      if (disableKeyboardProceed) return;
       if (e.key === 'Enter' || e.key === ' ') {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'BUTTON') return;
@@ -316,17 +361,51 @@ export function SplashScreen({
         )}
       </button>
 
+      {/* Compact Top-Left Mini Floating Promo Banner Widget (stays clear of main characters on PC & mobile) */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          sound.playClick();
+          setShowPromoPopup(true);
+        }}
+        data-testid="btn-splash-mini-promo"
+        aria-label="v2.3 천하대란 이벤트 배너 다시 보기"
+        className="group absolute top-3 left-3 z-20 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#e6be5c]/90 bg-[#21170e]/92 p-1 pr-2.5 text-left shadow-md transition-all hover:border-[#fde047] hover:bg-[#2c1f12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fdf3dc] sm:top-4 sm:left-5"
+      >
+        <span className="block h-7 w-12 shrink-0 overflow-hidden rounded border border-[#f5d061]/60 bg-[#18110b] sm:h-8 sm:w-14">
+          <img
+            src={PROMO_V23_BANNER_URL}
+            alt=""
+            aria-hidden="true"
+            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+          />
+        </span>
+        <span className="flex flex-col leading-tight">
+          <span className="inline-flex items-center gap-1 text-[10px] font-black tracking-wide text-[#fde047]">
+            <span className="rounded bg-[#b91c1c] px-1 py-[1px] text-[9px] font-extrabold text-[#fef3c7]">
+              NEW
+            </span>
+            <span>v2.3</span>
+          </span>
+          <span className="font-display text-[11px] font-bold text-[#fdf3dc] whitespace-nowrap sm:text-xs">
+            천하대란
+          </span>
+        </span>
+      </button>
+
       {/* Unobtrusive Top-Right Update Notes Button (sibling outside full-screen button) */}
       {onOpenUpdates && (
         <button
           type="button"
-          onClick={() => {
+          onClick={(e) => {
+            e.stopPropagation();
             sound.playClick();
             onOpenUpdates();
           }}
           data-testid="btn-splash-updates"
           aria-label="업데이트 소식 보기"
-          className="absolute top-3 right-3 z-20 inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#e6c477]/80 bg-[#231b14]/82 px-3 py-1.5 text-xs font-bold text-[#fdf3dc] shadow-md backdrop-blur-[2px] transition-all hover:border-[#fde68a] hover:bg-[#2f241a]/92 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fdf3dc] sm:top-4 sm:right-5 whitespace-nowrap"
+          className="absolute top-3 right-3 z-20 inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#e6c477]/85 bg-[#231b14]/90 px-3 py-1.5 text-xs font-bold text-[#fdf3dc] shadow-md transition-all hover:border-[#fde68a] hover:bg-[#2f241a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fdf3dc] sm:top-4 sm:right-5 whitespace-nowrap"
         >
           <Bell className="h-3.5 w-3.5 text-[#f7d26a]" aria-hidden="true" />
           <span>업데이트 소식</span>
@@ -339,6 +418,65 @@ export function SplashScreen({
             </span>
           )}
         </button>
+      )}
+
+      {/* Compact v2.3 Update Event Banner Popup */}
+      {showPromoPopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="v2.3 신규 업데이트 IF · 천하대란 이벤트 배너"
+          data-testid="promo-v23-popup"
+          onClick={handleClosePromo}
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-3 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-[92vw] max-w-xl overflow-hidden rounded-xl border-2 border-[#e8be59] bg-[#1b140d] shadow-[0_22px_56px_rgba(0,0,0,0.75),0_0_26px_rgba(234,179,8,0.28)]"
+          >
+            {/* Clickable 16:9 Event Banner Image (direct jump to IF · 천하대란 lobby) */}
+            <button
+              type="button"
+              onClick={handlePromoBannerJump}
+              data-testid="btn-promo-v23-banner"
+              aria-label="IF · 천하대란 시나리오로 지금 바로 출정하기"
+              className="group relative block aspect-[16/9] w-full cursor-pointer overflow-hidden bg-[#16100a] p-0 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-[#fde047]"
+            >
+              <img
+                src={PROMO_V23_BANNER_URL}
+                alt="v2.3 신규 업데이트 IF · 천하대란 대장군 노식 강림 — 지금 바로 출정하기"
+                draggable={false}
+                className="block h-full w-full select-none object-cover transition-transform duration-200 group-hover:scale-[1.015]"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-[#fde047]/35 transition-opacity group-hover:ring-[#fde047]/75"
+              />
+            </button>
+
+            {/* Bottom Control Bar: Hide for 24h (left) & Close (right) */}
+            <div className="flex items-center justify-between gap-2 border-t border-[#e8be59]/35 bg-gradient-to-r from-[#1e150d] via-[#271b10] to-[#1e150d] px-3.5 py-2.5 sm:px-4">
+              <button
+                type="button"
+                onClick={handleHidePromoToday}
+                data-testid="btn-promo-hide-today"
+                className="inline-flex min-h-[34px] items-center rounded-md px-2 py-1 text-xs font-semibold text-[#d9c59d] transition-colors hover:bg-white/10 hover:text-[#fef3c7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fde047] whitespace-nowrap"
+              >
+                오늘 하루 보지 않기
+              </button>
+              <button
+                type="button"
+                onClick={handleClosePromo}
+                data-testid="btn-promo-close"
+                aria-label="이벤트 배너 닫기"
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[#e8be59]/55 bg-[#332414] px-3 py-1 text-xs font-bold text-[#fef3c7] transition-colors hover:border-[#fde047] hover:bg-[#422f1a] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fde047] whitespace-nowrap"
+              >
+                <span>닫기</span>
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </main>
   );

@@ -2,6 +2,9 @@ import type { FactionId, ScenarioId } from './types';
 
 export const LATEST_UPDATE_VERSION = 'v2.3';
 export const UPDATE_SEEN_STORAGE_KEY = 'ttalkkak_samgukji_seen_update_version';
+export const PROMO_V23_BANNER_URL = '/promo-v23.jpg';
+export const PROMO_V23_HIDE_UNTIL_KEY = 'ddalkkak_hide_promo_v23_until';
+export const PROMO_HIDE_DURATION_MS = 24 * 60 * 60 * 1000;
 
 export interface UpdateNoteEntry {
   version: string;
@@ -10,6 +13,7 @@ export interface UpdateNoteEntry {
   badge?: string;
   summary: string;
   highlights: string[];
+  bannerImage?: string;
   previewPortraits?: Exclude<FactionId, 'neutral'>[];
   jumpScenarioId?: ScenarioId;
   jumpLabel?: string;
@@ -21,6 +25,7 @@ export const UPDATE_NOTES: readonly UpdateNoteEntry[] = [
     date: '신규 업데이트',
     title: '고난도 가상 시나리오 「IF · 천하대란」 & 대장군 노식 강림',
     badge: 'NEW',
+    bannerImage: PROMO_V23_BANNER_URL,
     summary:
       '천하를 어지럽힌 4대 반란 군주(여포·장각·원술·맹획)로 직접 출정하여 유물과 비기를 흡수하고, 5턴에 친정하는 한실 최정예 토벌군 대장군 노식을 격파하세요!',
     highlights: [
@@ -81,4 +86,38 @@ export function markUpdatesSeen(): void {
   } catch {
     // Ignore storage quota errors gracefully
   }
+}
+
+export function isPromoBannerHidden(
+  nowMs: number = Date.now(),
+  storage?: Pick<Storage, 'getItem'>
+): boolean {
+  const targetStorage =
+    storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  if (!targetStorage) return false;
+  try {
+    const raw = targetStorage.getItem(PROMO_V23_HIDE_UNTIL_KEY);
+    if (!raw) return false;
+    const until = Number(raw);
+    return Number.isFinite(until) && until > nowMs;
+  } catch {
+    return false;
+  }
+}
+
+export function hidePromoBannerForToday(
+  nowMs: number = Date.now(),
+  storage?: Pick<Storage, 'setItem'>
+): number {
+  const until = nowMs + PROMO_HIDE_DURATION_MS;
+  const targetStorage =
+    storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+  if (targetStorage) {
+    try {
+      targetStorage.setItem(PROMO_V23_HIDE_UNTIL_KEY, String(until));
+    } catch {
+      // Ignore storage quota errors gracefully
+    }
+  }
+  return until;
 }
