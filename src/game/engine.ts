@@ -172,6 +172,7 @@ export function createInitialGameState(
     pendingYellowTurbanSurrender: false,
     isAiTurn: false,
     activeAiFaction: null,
+    defeatedByFaction: null,
     pendingEvent: null,
     chronicle: [
       {

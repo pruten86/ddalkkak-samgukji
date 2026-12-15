@@ -254,3 +254,15 @@ test('mobile first-touch suspended AudioContext calls resume() and schedules dda
   assert.equal(ctx.noises.length, 2);
   assert.ok(Math.abs(ctx.oscillators[0].startTime! - (ctx.currentTime + 0.01)) < 1e-6);
 });
+
+test('playFanfare accepts volumeScale so unification fanfare never masks the ruler voiceover', () => {
+  setupMockWindow('running');
+  sound.playFanfare(0.5);
+
+  const ctx = MockAudioContext.instances[0];
+  assert.equal(ctx.oscillators.length, 5);
+  const peakRamp = ctx.gains[0].gainOps.find((op) => op.method === 'linearRampToValueAtTime');
+  assert.ok(peakRamp);
+  assert.ok(Math.abs(peakRamp.value - 0.12) < 1e-6);
+});
+

@@ -960,6 +960,7 @@ export const LUZHI_DIALOGUES = {
   attack: '황실의 이름으로 역도를 토벌하라!',
   fire: '금군 화시(火矢) 일제 사격! 적진을 불태워라!',
   defend: '한실의 방진은 결코 무너지지 않는다!',
+  unify: '모든 역도가 평정되었노라. 400년 대한의 황실이 다시 천하에 우뚝 섰도다!',
 } as const;
 
 export const AMBUSH_TAUNT_LINES: Record<
@@ -970,17 +971,17 @@ export const AMBUSH_TAUNT_LINES: Record<
     againstPlayer:
       '“하하하! 내 앞에서 천하를 논하느냐? 방천화극으로 네 성지를 짓밟아 주마!”',
     againstRival:
-      '“중원의 군웅들이 모두 허수아비로구나! 이제 이 여포가 천하를 호령하리라!”',
+      '“하하하! 내 앞에서 천하를 논하느냐? 방천화극으로 네 성지를 짓밟아 주마!”',
   },
   yellow_turban: {
     againstPlayer:
       '“창천은 이미 죽었으니 황천이 서리라! 수만 황건의 물결로 네 성지를 삼키겠다!”',
     againstRival:
-      '“폭정과 전란에 지친 백성들이 일어섰다! 노란 깃발 아래 천하를 뒤집으리라!”',
+      '“창천은 이미 죽었으니 황천이 서리라! 수만 황건의 물결로 네 성지를 삼키겠다!”',
   },
   yuanshu: {
     againstPlayer:
-      '“전국옥새가 내 손에 있노라! 중나라 황제의 위엄 앞에 어서 무릎을 꿇어라!”',
+      '“천명은 이미 나 원술에게 내렸다! 사방의 군웅들은 모두 신하를 칭하라!”',
     againstRival:
       '“천명은 이미 나 원술에게 내렸다! 사방의 군웅들은 모두 신하를 칭하라!”',
   },
@@ -988,7 +989,7 @@ export const AMBUSH_TAUNT_LINES: Record<
     againstPlayer:
       '“크하하하! 남만의 무적 등갑군이 왔다! 창칼 따위론 우리 갑옷에 흠집도 못 낼걸!”',
     againstRival:
-      '“중원 놈들이 싸우는 틈에 남만왕 맹획이 성을 차지한다! 등갑군 앞으로!”',
+      '“크하하하! 남만의 무적 등갑군이 왔다! 창칼 따위론 우리 갑옷에 흠집도 못 낼걸!”',
   },
   luzhi: {
     againstPlayer: `“${LUZHI_DIALOGUES.appear}”`,

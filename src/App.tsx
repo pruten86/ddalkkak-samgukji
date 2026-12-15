@@ -71,6 +71,15 @@ import {
 import { getScenarioConfig, normalizeScenarioId } from './game/scenarios';
 import { sound } from './game/sound';
 import { hasUnreadUpdates, markUpdatesSeen } from './game/updates';
+import {
+  DEFAULT_VOICE_DELAY_MS,
+  DRAMATIC_VOICE_DELAY_MS,
+  UNIFY_VOICE_DELAY_MS,
+  getVoiceLine,
+  playVoice,
+  preloadScenarioVoices,
+  stopVoice,
+} from './game/voices';
 import type {
   ChronicleEntry,
   CityBurstEffect,
@@ -100,25 +109,56 @@ function createBootGameState(): GameState {
   const phase =
     params.get('autostart') === '1'
       ? 'playing'
-      : rawPhase === 'lobby'
-        ? 'lobby'
+      : rawPhase === 'lobby' || rawPhase === 'victory' || rawPhase === 'defeat'
+        ? rawPhase
         : 'splash';
   const rawBaseState = createInitialGameState(faction, phase, scenarioId);
+  const rawDefeatedBy = params.get('defeatedBy') as FactionId | null;
+  const bootDefeatedBy: FactionId | null =
+    phase === 'defeat' && rawDefeatedBy && rawDefeatedBy in FACTIONS ? rawDefeatedBy : null;
   const rawTurn = params.get('turn');
   const parsedTurn = rawTurn ? Number.parseInt(rawTurn, 10) : NaN;
-  const bootTurn = phase === 'playing' && Number.isInteger(parsedTurn) && parsedTurn >= 1 ? parsedTurn : rawBaseState.turn;
+  const bootTurn =
+    (phase === 'playing' || phase === 'victory' || phase === 'defeat') &&
+    Number.isInteger(parsedTurn) &&
+    parsedTurn >= 1
+      ? parsedTurn
+      : rawBaseState.turn;
   const bootBaseAp = getBaseTurnAp(scenarioId, bootTurn);
   const bootGrandOffensive = isGrandOffensiveTurn(scenarioId, bootTurn);
-  const baseState: GameState =
-    bootTurn !== rawBaseState.turn
+  const baseState: GameState = {
+    ...rawBaseState,
+    defeatedByFaction: bootDefeatedBy,
+    ...(bootTurn !== rawBaseState.turn
       ? {
-          ...rawBaseState,
           turn: bootTurn,
           ap: bootBaseAp,
           turnMaxAp: bootBaseAp,
           grandOffensiveActive: bootGrandOffensive,
         }
-      : rawBaseState;
+      : {}),
+  };
+
+  if (phase === 'playing' && params.get('nearwin') === '1') {
+    const cities = { ...baseState.cities };
+    for (const cid of Object.keys(cities) as CityId[]) {
+      if (cid === 'kuaiji') {
+        cities[cid] = { ...cities[cid], owner: 'neutral', troops: 10 };
+      } else {
+        cities[cid] = {
+          ...cities[cid],
+          owner: faction,
+          troops: cid === 'jianye' ? 180 : 60,
+        };
+      }
+    }
+    return {
+      ...baseState,
+      cities,
+      selectedCityId: 'jianye',
+      commandMode: 'march',
+    };
+  }
 
   if (phase === 'playing' && params.get('ambush') === '1') {
     const ambush = scenario.ambushFaction;
@@ -227,7 +267,9 @@ export default function App() {
   const [cityBursts, setCityBursts] = useState<CityBurstEffect[]>([]);
   const [shakeMap, setShakeMap] = useState(false);
   const [lordEmotion, setLordEmotion] = useState<PortraitEmotion>('idle');
-  const [lordLine, setLordLine] = useState<string>(() => pickLordLine(state.playerFaction, 'idle', 0));
+  const [lordLine, setLordLine] = useState<string>(
+    () => getVoiceLine(state.playerFaction, 'start') ?? pickLordLine(state.playerFaction, 'idle', 0)
+  );
   const [lubuEmotion, setLubuEmotion] = useState<PortraitEmotion>('idle');
   const [battleCutIn, setBattleCutIn] = useState<BattleCutInData | null>(null);
 
@@ -271,7 +313,7 @@ export default function App() {
   );
 
   const resetLordStatus = useCallback(
-    (faction: PlayableFactionId) => {
+    (faction: PlayableFactionId, initialLine?: string) => {
       if (lordTimerRef.current !== null) {
         window.clearTimeout(lordTimerRef.current);
         lordTimerRef.current = null;
@@ -283,7 +325,7 @@ export default function App() {
       dismissBattleCutIn();
       setLordEmotion('idle');
       setLubuEmotion('idle');
-      setLordLine(pickLordLine(faction, 'idle', 0));
+      setLordLine(initialLine ?? pickLordLine(faction, 'idle', 0));
     },
     [dismissBattleCutIn]
   );
@@ -328,7 +370,7 @@ export default function App() {
     }
   }, []);
 
-  // Mirror game state machine to document.body.dataset.state
+  // Mirror game state machine to document.body.dataset.state & preload active scenario voices when playing
   useEffect(() => {
     const bodyState =
       state.phase === 'victory' || state.phase === 'defeat'
@@ -337,7 +379,10 @@ export default function App() {
           ? 'title'
           : state.phase;
     document.body.dataset.state = bodyState;
-  }, [state.phase]);
+    if (state.phase === 'playing') {
+      preloadScenarioVoices(state.scenarioId, state.playerFaction);
+    }
+  }, [state.phase, state.playerFaction, state.scenarioId]);
 
   const spawnBurst = useCallback(
     (
@@ -397,6 +442,7 @@ export default function App() {
 
   const handleBackToSplash = useCallback(() => {
     aiAbortRef.current += 1;
+    stopVoice();
     sound.playClick();
     setShowHallOfFame(false);
     setShowRules(false);
@@ -429,8 +475,11 @@ export default function App() {
 
   const handleStartGame = useCallback(() => {
     aiAbortRef.current += 1;
-    sound.playClick();
-    sound.playDrum(0.03);
+    stopVoice();
+    const startFaction = stateRef.current.playerFaction;
+    sound.playDdalkkak();
+    sound.playDrum(0.06);
+    playVoice(startFaction, 'start', DRAMATIC_VOICE_DELAY_MS);
     setMarchArrows([]);
     setCityBursts([]);
     setShowRules(false);
@@ -438,14 +487,17 @@ export default function App() {
     setShowEndTurnConfirm(false);
     setHasRegisteredHof(false);
     setRecentHofEntry(null);
-    resetLordStatus(stateRef.current.playerFaction);
+    resetLordStatus(startFaction, getVoiceLine(startFaction, 'start'));
     setState((prev) => createInitialGameState(prev.playerFaction, 'playing', prev.scenarioId));
   }, [resetLordStatus]);
 
   const handleRestartSameFaction = useCallback(() => {
     aiAbortRef.current += 1;
-    sound.playClick();
-    sound.playDrum(0.03);
+    stopVoice();
+    const startFaction = stateRef.current.playerFaction;
+    sound.playDdalkkak();
+    sound.playDrum(0.06);
+    playVoice(startFaction, 'start', DRAMATIC_VOICE_DELAY_MS);
     setMarchArrows([]);
     setCityBursts([]);
     setShowRules(false);
@@ -453,12 +505,13 @@ export default function App() {
     setShowEndTurnConfirm(false);
     setHasRegisteredHof(false);
     setRecentHofEntry(null);
-    resetLordStatus(stateRef.current.playerFaction);
+    resetLordStatus(startFaction, getVoiceLine(startFaction, 'start'));
     setState((prev) => createInitialGameState(prev.playerFaction, 'playing', prev.scenarioId));
   }, [resetLordStatus]);
 
   const handleReturnLobby = useCallback(() => {
     aiAbortRef.current += 1;
+    stopVoice();
     sound.playClick();
     setMarchArrows([]);
     setCityBursts([]);
@@ -813,14 +866,17 @@ export default function App() {
           });
         }
 
+        const isUnificationVictory = outcome === 'victory';
         if (battle.attackerWon) {
-          const reactionOverride = ytSurrenderNotice ?? eliminationRewardText ?? undefined;
           triggerLordReaction(
             'victory',
             !cur.lubuDefeated && defeatedAmbushNow ? 'lubu_defeated' : 'attack_win',
-            reactionOverride ? 2800 : 1500,
-            reactionOverride
+            2400,
+            getVoiceLine(cur.playerFaction, isUnificationVictory ? 'unify' : 'victory')
           );
+          if (!isUnificationVictory) {
+            playVoice(cur.playerFaction, 'victory', DEFAULT_VOICE_DELAY_MS);
+          }
           const cutInExtras = battleBonusTags.length > 0 ? ` (${battleBonusTags.join(', ')})` : '';
           const attackerCutInName =
             cur.scenarioId === 'warlords_195' && battle.attackerFaction === 'wei'
@@ -837,7 +893,17 @@ export default function App() {
             subline: `${attackerCutInName} 승 · 잔여 ${finalCapturedTroops}명${cutInExtras}`,
           });
         } else {
-          triggerLordReaction('defeat', 'attack_lose', 1500);
+          triggerLordReaction(
+            'defeat',
+            'attack_lose',
+            2400,
+            getVoiceLine(cur.playerFaction, 'defeat')
+          );
+          if (battle.defenderFaction === 'luzhi') {
+            playVoice('luzhi', 'defend', DEFAULT_VOICE_DELAY_MS);
+          } else {
+            playVoice(cur.playerFaction, 'defeat', DEFAULT_VOICE_DELAY_MS);
+          }
           const defenderCutInName =
             cur.scenarioId === 'warlords_195' && battle.defenderFaction === 'wei'
               ? getScenarioFactionLabel(battle.defenderFaction, cur.scenarioId)
@@ -855,8 +921,9 @@ export default function App() {
           });
         }
 
-        if (outcome === 'victory') {
-          window.setTimeout(() => sound.playFanfare(), 250);
+        if (isUnificationVictory) {
+          sound.playFanfare(0.5);
+          playVoice(cur.playerFaction, 'unify', UNIFY_VOICE_DELAY_MS);
         }
 
         setState((prev) => ({
@@ -987,7 +1054,12 @@ export default function App() {
             fireGrade: res.vineArmorAmplified || res.luzhiFirePierced ? 'great' : res.grade,
           }
         );
-        triggerLordReaction('fire', 'fire', 1600);
+        triggerLordReaction('fire', 'fire', 2400, getVoiceLine(cur.playerFaction, 'fire'));
+        if (res.luzhiFireHalved) {
+          playVoice('luzhi', 'defend', DEFAULT_VOICE_DELAY_MS);
+        } else {
+          playVoice(cur.playerFaction, 'fire', DEFAULT_VOICE_DELAY_MS);
+        }
         showBattleCutIn({
           kind: 'fire',
           fireGrade: res.vineArmorAmplified || res.luzhiFirePierced ? 'great' : res.grade,
@@ -1089,6 +1161,9 @@ export default function App() {
       ...scenario.majorFactions.filter((f) => f !== playerFaction),
       ...(startSnap.lubuSpawned ? [ambushFaction] : []),
     ];
+    let playerDefeatVoicedThisTurn = false;
+    let luzhiAttackVoicedThisTurn = false;
+    let workingDefeatedBy: FactionId | null = null;
 
     for (const aiFaction of aiOrder) {
       if (aiAbortRef.current !== runToken) return;
@@ -1126,6 +1201,7 @@ export default function App() {
             workingCities = fireRes.cities;
             const lossPct = Math.round(fireRes.lossRate * 100);
             sound.playFire();
+            playVoice('luzhi', 'fire', DEFAULT_VOICE_DELAY_MS);
             triggerShake();
             triggerLubuReaction('fire', 1400);
             spawnBurst(
@@ -1286,8 +1362,33 @@ export default function App() {
                 : FACTIONS[playerFaction].ruler;
             if (res.battle.defenderFaction === playerFaction) {
               triggerShake();
+              const isLuzhiAttack = aiFaction === 'luzhi';
+              const playerEliminatedNow =
+                res.battle.attackerWon && checkOutcome(workingCities, playerFaction) === 'defeat';
+              if (playerEliminatedNow) {
+                workingDefeatedBy = aiFaction;
+              }
+              const suppressForLuzhiPacify =
+                playerEliminatedNow && startSnap.scenarioId === 'if_chaos' && isLuzhiAttack;
+              if (isLuzhiAttack && !luzhiAttackVoicedThisTurn && !suppressForLuzhiPacify) {
+                luzhiAttackVoicedThisTurn = true;
+                playVoice('luzhi', 'attack', DEFAULT_VOICE_DELAY_MS);
+              }
               if (res.battle.attackerWon) {
-                triggerLordReaction('defeat', 'defend_lose', 1500);
+                triggerLordReaction(
+                  'defeat',
+                  'defend_lose',
+                  2400,
+                  getVoiceLine(playerFaction, 'defeat')
+                );
+                if (
+                  !isLuzhiAttack &&
+                  !playerDefeatVoicedThisTurn &&
+                  !suppressForLuzhiPacify
+                ) {
+                  playerDefeatVoicedThisTurn = true;
+                  playVoice(playerFaction, 'defeat', DEFAULT_VOICE_DELAY_MS);
+                }
                 showBattleCutIn({
                   kind: 'capture',
                   cityName: toName,
@@ -1297,7 +1398,7 @@ export default function App() {
                   defenderEmotion: 'defeat',
                   headline: `⚔️ ${toName} 점령!`,
                   subline: `${aiCutInName} 침공 · 잔여 ${capturedTroops}명`,
-                  quote: aiFaction === 'luzhi' ? LUZHI_DIALOGUES.attack : undefined,
+                  quote: isLuzhiAttack ? LUZHI_DIALOGUES.attack : undefined,
                 });
               } else {
                 triggerLordReaction('defend', 'defend_win', 1500);
@@ -1310,7 +1411,7 @@ export default function App() {
                   defenderEmotion: 'victory',
                   headline: `🛡️ ${toName} 수성 성공!`,
                   subline: `${playerCutInName} 방어 · 잔여 ${res.battle.remainingTroops}명`,
-                  quote: aiFaction === 'luzhi' ? LUZHI_DIALOGUES.attack : undefined,
+                  quote: isLuzhiAttack ? LUZHI_DIALOGUES.attack : undefined,
                 });
               }
             }
@@ -1420,10 +1521,19 @@ export default function App() {
         }
 
         if (checkOutcome(workingCities, playerFaction) === 'defeat') {
-          sound.playDefeat();
+          const conqueror = workingDefeatedBy ?? aiFaction;
+          const isLuzhiPacification =
+            startSnap.scenarioId === 'if_chaos' && conqueror === 'luzhi';
+          if (isLuzhiPacification) {
+            sound.playDefeat(0.55);
+            playVoice('luzhi', 'unify', UNIFY_VOICE_DELAY_MS);
+          } else {
+            sound.playDefeat();
+          }
           setState((prev) => ({
             ...prev,
             phase: 'defeat',
+            defeatedByFaction: conqueror,
             cities: workingCities,
             lubuDefeated: workingAmbushDefeated,
             imperialSealHolder: workingSealHolder,
@@ -1525,6 +1635,9 @@ export default function App() {
                 : '여포 출현!';
 
       sound.playLuBuAlert();
+      if (!checkOutcome(workingCities, playerFaction)) {
+        playVoice(spawnedFaction, 'appear', DRAMATIC_VOICE_DELAY_MS);
+      }
       triggerShake();
       for (const bid of betrayedIds) {
         spawnBurst(bid, 'lubu', burstTitle, FACTIONS[spawnedFaction].color, 1600);
@@ -1619,8 +1732,18 @@ export default function App() {
 
     const finalOutcome = checkOutcome(workingCities, playerFaction);
     const counts = countTerritories(workingCities);
-    if (finalOutcome === 'victory') sound.playFanfare();
-    if (finalOutcome === 'defeat') sound.playDefeat();
+    if (finalOutcome === 'victory') {
+      sound.playFanfare(0.5);
+      playVoice(playerFaction, 'unify', UNIFY_VOICE_DELAY_MS);
+    }
+    if (finalOutcome === 'defeat') {
+      if (startSnap.scenarioId === 'if_chaos' && workingDefeatedBy === 'luzhi') {
+        sound.playDefeat(0.55);
+        playVoice('luzhi', 'unify', UNIFY_VOICE_DELAY_MS);
+      } else {
+        sound.playDefeat();
+      }
+    }
 
     const ownedNow = getOwnedCities(workingCities, playerFaction);
     const currentSel = stateRef.current.selectedCityId;
@@ -1632,6 +1755,8 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       phase: finalOutcome ?? prev.phase,
+      defeatedByFaction:
+        finalOutcome === 'defeat' ? workingDefeatedBy : prev.defeatedByFaction,
       turn: nextTurn,
       ap: apRoll.ap,
       turnMaxAp: apRoll.turnMaxAp,
@@ -2105,6 +2230,7 @@ export default function App() {
           outcome={state.phase}
           turn={state.turn}
           playerFaction={state.playerFaction}
+          defeatedByFaction={state.defeatedByFaction}
           totalTroops={playerTotalTroops}
           lubuSpawned={state.lubuSpawned}
           lubuDefeated={state.lubuDefeated}

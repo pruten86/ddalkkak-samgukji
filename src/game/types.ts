@@ -230,6 +230,7 @@ export interface GameState {
   pendingYellowTurbanSurrender: boolean;
   isAiTurn: boolean;
   activeAiFaction: FactionId | null;
+  defeatedByFaction: FactionId | null;
   pendingEvent: GameEventModalData | null;
   chronicle: ChronicleEntry[];
   stats: GameStats;

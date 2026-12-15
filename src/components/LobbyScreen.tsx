@@ -1,4 +1,5 @@
-import { ArrowLeft, Trophy } from 'lucide-react';
+import { useEffect } from 'react';
+import { ArrowLeft, Trophy, Volume2 } from 'lucide-react';
 import {
   FACTIONS,
   VICTORY_RANK_GUIDE_TEXT,
@@ -12,6 +13,7 @@ import {
   getScenarioFactionStartSummary,
 } from '../game/scenarios';
 import type { PlayableFactionId, ScenarioId } from '../game/types';
+import { playVoice, preloadScenarioVoices } from '../game/voices';
 import { LordPortrait } from './LordPortrait';
 
 interface LobbyScreenProps {
@@ -61,6 +63,10 @@ export function LobbyScreen({
     ? selectedFaction
     : scenario.defaultFaction;
   const activePalette = getScenarioFactionColor(activeFaction, selectedScenario);
+
+  useEffect(() => {
+    preloadScenarioVoices(selectedScenario);
+  }, [selectedScenario]);
 
   return (
     <main className="relative min-h-[100dvh] w-full overflow-hidden hanji-surface flex flex-col justify-between">
@@ -287,62 +293,76 @@ export function LobbyScreen({
                       ? palette.darkColor
                       : palette.color;
                   return (
-                    <button
-                      key={fid}
-                      type="button"
-                      onClick={() => onSelectFaction(fid)}
-                      aria-pressed={active}
-                      data-testid={`lobby-faction-${fid}`}
-                      className={`group flex flex-col items-start rounded-md border px-3.5 py-3.5 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] ${
-                        active
-                          ? 'bg-[#fbf6ec] shadow-sm'
-                          : 'border-[#cfc1a5] bg-[#f6eedc]/88 hover:bg-[#fbf6ec]'
-                      }`}
-                      style={
-                        active
-                          ? { borderColor: ringColor, boxShadow: `0 0 0 1.5px ${ringColor}` }
-                          : undefined
-                      }
-                    >
-                      <div className="mb-2 flex w-full items-center gap-2.5">
-                        <LordPortrait
-                          faction={fid}
-                          scenarioId={selectedScenario}
-                          emotion={active ? 'victory' : 'idle'}
-                          size="sm"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="font-display text-base font-bold text-[#1f1a15] whitespace-nowrap">
-                              {getLobbyFactionCardTitle(fid, selectedScenario)}
-                            </span>
-                            <span
-                              className="h-3 w-3 shrink-0 rounded-sm border"
-                              style={{
-                                backgroundColor: palette.color,
-                                borderColor:
-                                  fid === 'yellow_turban'
-                                    ? palette.borderColor
-                                    : 'rgba(0, 0, 0, 0.2)',
-                              }}
-                              aria-hidden="true"
-                            />
+                    <div key={fid} className="relative flex">
+                      <button
+                        type="button"
+                        onClick={() => onSelectFaction(fid)}
+                        aria-pressed={active}
+                        data-testid={`lobby-faction-${fid}`}
+                        className={`group flex w-full flex-col items-start rounded-md border px-3.5 py-3.5 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] ${
+                          active
+                            ? 'bg-[#fbf6ec] shadow-sm'
+                            : 'border-[#cfc1a5] bg-[#f6eedc]/88 hover:bg-[#fbf6ec]'
+                        }`}
+                        style={
+                          active
+                            ? { borderColor: ringColor, boxShadow: `0 0 0 1.5px ${ringColor}` }
+                            : undefined
+                        }
+                      >
+                        <div className="mb-2 flex w-full items-center gap-2.5">
+                          <LordPortrait
+                            faction={fid}
+                            scenarioId={selectedScenario}
+                            emotion={active ? 'victory' : 'idle'}
+                            size="sm"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1.5 pr-8">
+                              <span className="font-display text-base font-bold text-[#1f1a15] whitespace-nowrap">
+                                {getLobbyFactionCardTitle(fid, selectedScenario)}
+                              </span>
+                              <span
+                                className="h-3 w-3 shrink-0 rounded-sm border"
+                                style={{
+                                  backgroundColor: palette.color,
+                                  borderColor:
+                                    fid === 'yellow_turban'
+                                      ? palette.borderColor
+                                      : 'rgba(0, 0, 0, 0.2)',
+                                }}
+                                aria-hidden="true"
+                              />
+                            </div>
+                            <p
+                              className="mt-0.5 text-xs font-bold leading-snug"
+                              style={{ color: palette.darkColor }}
+                            >
+                              [{stats.traitName}]
+                            </p>
+                            <p className="mt-0.5 text-[11px] font-medium leading-snug text-[#4e4234] break-keep">
+                              {stats.traitSummary}
+                            </p>
                           </div>
-                          <p
-                            className="mt-0.5 text-xs font-bold leading-snug"
-                            style={{ color: palette.darkColor }}
-                          >
-                            [{stats.traitName}]
-                          </p>
-                          <p className="mt-0.5 text-[11px] font-medium leading-snug text-[#4e4234] break-keep">
-                            {stats.traitSummary}
-                          </p>
                         </div>
-                      </div>
-                      <p className="text-[11px] text-[#6a5d4b]">
-                        {startSummary}
-                      </p>
-                    </button>
+                        <p className="text-[11px] text-[#6a5d4b]">
+                          {startSummary}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playVoice(fid, 'start', 0);
+                        }}
+                        aria-label={`${FACTIONS[fid].ruler} 출정 음성 미리듣기`}
+                        title={`${FACTIONS[fid].ruler} 출정 음성 미리듣기`}
+                        data-testid={`lobby-voice-preview-${fid}`}
+                        className="absolute top-3 right-3 z-10 inline-flex h-7 w-7 items-center justify-center rounded border border-[#c8b592] bg-[#faf3e3]/95 text-[#5b472a] shadow-2xs transition-colors hover:border-[#8f6e32] hover:bg-[#efe1c1] hover:text-[#1f1a14] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a]"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
                   );
                 })}
               </div>

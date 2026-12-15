@@ -111,12 +111,32 @@ class SoundEngine {
     osc.stop(startTime + durationSec + 0.005);
   }
 
+  private muteListeners = new Set<(muted: boolean) => void>();
+
   setMuted(muted: boolean): void {
+    const changed = this.muted !== muted;
     this.muted = muted;
+    if (changed || muted) {
+      for (const listener of this.muteListeners) {
+        listener(this.muted);
+      }
+    }
+  }
+
+  toggleMute(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
   }
 
   isMuted(): boolean {
     return this.muted;
+  }
+
+  onMuteChange(listener: (muted: boolean) => void): () => void {
+    this.muteListeners.add(listener);
+    return () => {
+      this.muteListeners.delete(listener);
+    };
   }
 
   /**
@@ -317,7 +337,8 @@ class SoundEngine {
   }
 
   /** 승전보 팡파르 (Oriental Pentatonic Victory Fanfare) */
-  playFanfare(): void {
+  playFanfare(volumeScale = 1): void {
+    const scale = Math.max(0.05, Math.min(1, volumeScale));
     this.withReadyContext((ctx, now) => {
       // Pentatonic C5-D5-E5-G5-C6
       const notes = [523.25, 587.33, 659.25, 783.99, 1046.5];
@@ -332,7 +353,7 @@ class SoundEngine {
         osc.frequency.setValueAtTime(freq, t);
 
         gain.gain.setValueAtTime(0.001, t);
-        gain.gain.linearRampToValueAtTime(0.24, t + 0.025);
+        gain.gain.linearRampToValueAtTime(0.24 * scale, t + 0.025);
         gain.gain.exponentialRampToValueAtTime(0.001, t + durs[i]);
 
         osc.connect(gain);
@@ -344,7 +365,8 @@ class SoundEngine {
   }
 
   /** 패배 종소리 */
-  playDefeat(): void {
+  playDefeat(volumeScale = 1): void {
+    const scale = Math.max(0.05, Math.min(1, volumeScale));
     this.withReadyContext((ctx, now) => {
       const notes = [392.0, 349.23, 293.66, 220.0];
       notes.forEach((freq, i) => {
@@ -353,7 +375,7 @@ class SoundEngine {
         osc.type = 'sine';
         const t = now + i * 0.18;
         osc.frequency.setValueAtTime(freq, t);
-        gain.gain.setValueAtTime(0.2, t);
+        gain.gain.setValueAtTime(0.2 * scale, t);
         gain.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
         osc.connect(gain);
         gain.connect(ctx.destination);

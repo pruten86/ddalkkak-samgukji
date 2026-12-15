@@ -185,7 +185,8 @@ test('pickLordLine returns non-empty Korean dialogue for all 14 playable faction
   }
 
   assert.ok(LUBU_TAUNT_LINES.againstPlayer.includes('방천화극'));
-  assert.ok(LUBU_TAUNT_LINES.againstRival.includes('여포'));
+  assert.ok(LUBU_TAUNT_LINES.againstRival.includes('방천화극'));
+  assert.ok(AMBUSH_TAUNT_LINES.yuanshu.againstPlayer.includes('원술'));
   assert.ok(AMBUSH_TAUNT_LINES.menghuo.againstPlayer.includes('등갑군'));
   assert.ok(AMBUSH_TAUNT_LINES.luzhi.againstPlayer.includes('대한의 금군'));
 });

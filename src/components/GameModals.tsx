@@ -11,6 +11,7 @@ import {
   Share2,
   Swords,
   Trophy,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -26,8 +27,10 @@ import { AMBUSH_TAUNT_LINES, PORTRAIT_CROPS } from '../game/portraits';
 import { DEFAULT_SCENARIO_ID, getScenarioConfig } from '../game/scenarios';
 import { sound } from '../game/sound';
 import { UPDATE_NOTES } from '../game/updates';
+import { getVoiceLine, playVoice } from '../game/voices';
 import type {
   AmbushFactionId,
+  FactionId,
   GameEventModalData,
   GameStats,
   PlayableFactionId,
@@ -330,6 +333,7 @@ interface SettlementModalProps {
   outcome: 'victory' | 'defeat';
   turn: number;
   playerFaction: PlayableFactionId;
+  defeatedByFaction?: FactionId | null;
   totalTroops: number;
   lubuSpawned: boolean;
   lubuDefeated: boolean;
@@ -346,6 +350,7 @@ export function SettlementModal({
   outcome,
   turn,
   playerFaction,
+  defeatedByFaction = null,
   totalTroops,
   lubuSpawned,
   lubuDefeated,
@@ -357,6 +362,16 @@ export function SettlementModal({
   onReturnLobby,
 }: SettlementModalProps) {
   const isVictory = outcome === 'victory';
+  const isLuzhiPacification =
+    !isVictory && scenarioId === 'if_chaos' && defeatedByFaction === 'luzhi';
+  const proclamationFaction: FactionId | null = isVictory
+    ? playerFaction
+    : isLuzhiPacification
+      ? 'luzhi'
+      : null;
+  const proclamationLine = proclamationFaction
+    ? getVoiceLine(proclamationFaction, 'unify')
+    : undefined;
   const scenario = getScenarioConfig(scenarioId);
   const rankInfo = calculateVictoryRank(turn);
   const scoreInfo = calculateAchievementScore(turn, totalTroops, lubuDefeated);
@@ -495,9 +510,9 @@ export function SettlementModal({
       <div className="max-h-[92dvh] w-full max-w-md overflow-x-hidden overflow-y-auto rounded-lg border-2 border-[#a88d5c] bg-[#faf3e3] p-4 shadow-2xl sm:p-6">
         <div className="mb-4 flex items-center justify-between gap-2.5 border-b border-[#dfd0b3] pb-4 sm:gap-3">
           <LordPortrait
-            faction={playerFaction}
+            faction={isLuzhiPacification ? 'luzhi' : playerFaction}
             scenarioId={scenarioId}
-            emotion={isVictory ? 'victory' : 'defeat'}
+            emotion={isVictory || isLuzhiPacification ? 'victory' : 'defeat'}
             size="md"
           />
 
@@ -510,12 +525,18 @@ export function SettlementModal({
               id="settlement-modal-title"
               className="mt-0.5 font-display text-lg font-black text-[#1f1a14] sm:text-2xl"
             >
-              {isVictory ? '5분만에 천하통일!' : '세력 멸망'}
+              {isVictory
+                ? '5분만에 천하통일!'
+                : isLuzhiPacification
+                  ? '한실 평정 · 세력 멸망'
+                  : '세력 멸망'}
             </h2>
             <p className="mt-0.5 text-xs text-[#594b3a] break-keep">
               {isVictory
                 ? `${rankInfo.title} — ${rankInfo.comment}`
-                : '모든 성지를 상실하여 대업이 좌절되었습니다.'}
+                : isLuzhiPacification
+                  ? '대장군 노식의 한실 금군이 마지막 성지를 함락하여 반란을 평정하였습니다.'
+                  : '모든 성지를 상실하여 대업이 좌절되었습니다.'}
             </p>
           </div>
 
@@ -556,13 +577,53 @@ export function SettlementModal({
             })()
           ) : (
             <div
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-[#4a4138] text-[#faf3e3]"
+              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-md text-[#faf3e3] ${
+                isLuzhiPacification
+                  ? 'border border-[#d97706] bg-[#7c2d12]'
+                  : 'bg-[#4a4138]'
+              }`}
               aria-hidden="true"
             >
-              <Crown className="h-6 w-6 opacity-70" />
+              <Crown className={`h-6 w-6 ${isLuzhiPacification ? 'text-[#fde68a]' : 'opacity-70'}`} />
             </div>
           )}
         </div>
+
+        {/* Unification / Imperial Pacification Hanji Proclamation Scroll */}
+        {proclamationLine && proclamationFaction && (
+          <div
+            data-testid="settlement-unify-quote-box"
+            className={`mb-4 rounded-md border px-3.5 py-3 shadow-2xs ${
+              isLuzhiPacification
+                ? 'border-[#c88a2e] bg-[#f6e8c8]'
+                : 'border-[#cbb07b] bg-[#f7edd2]'
+            }`}
+          >
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold tracking-wide text-[#6b501d]">
+                {isVictory
+                  ? `📜 ${FACTIONS[playerFaction].ruler} 천하통일 선언`
+                  : '📜 한실 대장군 노식 평정 조서'}
+              </span>
+              <button
+                type="button"
+                onClick={() => playVoice(proclamationFaction, 'unify', 0)}
+                aria-label={`${FACTIONS[proclamationFaction].ruler} 통일 음성 다시 듣기`}
+                data-testid="btn-replay-unify-voice"
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-[#bfa472] bg-[#faf3e3] px-2 text-[11px] font-bold text-[#4a3719] transition-colors hover:border-[#8f6e32] hover:bg-[#efe0be] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a]"
+              >
+                <Volume2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>다시 듣기</span>
+              </button>
+            </div>
+            <p
+              data-testid="settlement-unify-quote"
+              className="font-display text-xs font-bold leading-relaxed text-[#241c13] break-keep sm:text-sm"
+            >
+              “{proclamationLine}”
+            </p>
+          </div>
+        )}
 
         {/* Final Achievement Score Banner on Victory */}
         {isVictory && (
