@@ -122,7 +122,7 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     darkColor: '#0c5242',
     softBg: '#e1f2ee',
     traitName: '명문',
-    traitSummary: '매 턴 보유 성지마다 병력 +6',
+    traitSummary: '매 턴 전 거점 +5 (최대 +40)',
     attackMult: 1.0,
     defenseMult: 1.0,
     recruitMult: 1.0,
@@ -182,7 +182,7 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     darkColor: '#123457',
     softBg: '#e2ecf6',
     traitName: '낭고',
-    traitSummary: '방어 +15% · 승리 시 손실 30% 경감',
+    traitSummary: '방어 +15% · 승리 시 손실 30% 경감 · 2턴 무실점 수성 시 3 AP',
     attackMult: 1.0,
     defenseMult: 1.15,
     recruitMult: 1.0,
@@ -447,12 +447,27 @@ export const BASE_RECRUIT_TROOPS = 35;
 export const LUOYANG_TURN_BONUS = 20;
 export const LUOYANG_DEFENSE_BONUS = 0.1;
 export const DONGZHUO_PLUNDER_TROOPS = 15;
-export const YUANSHAO_TURN_CITY_BONUS = 6;
+export const YUANSHAO_TURN_CITY_BONUS = 5;
+export const YUANSHAO_TURN_MAX_TOTAL_BONUS = 40;
+export const ABSORBED_YUANSHAO_CITY_BONUS = 4;
+export const ABSORBED_YUANSHAO_MAX_TOTAL_BONUS = 32;
+export const ABSORBED_DONGZHUO_ATTACK_BONUS = 0.1;
+export const ABSORBED_DONGZHUO_PLUNDER_TROOPS = 10;
+export const ABSORBED_SUNJIAN_ATTACK_BONUS = 0.1;
+export const ABSORBED_WEI_ATTACK_BONUS = 0.1;
+export const ABSORBED_SUNCE_ATTACK_BONUS = 0.15;
+export const ABSORBED_SHU_RECRUIT_BONUS = 0.2;
+export const ABSORBED_WU_DEFENSE_BONUS = 0.1;
+export const ABSORBED_SIMAYI_DEFENSE_BONUS = 0.1;
+export const WOLF_GLANCE_STREAK_REQUIRED = 2;
+export const WOLF_GLANCE_COUNTER_AP = 3;
 export const SUNJIAN_MIN_GARRISON_TROOPS = 1;
 export const SUNJIAN_NEUTRAL_ATTACK_BONUS = 0.1;
 export const IMPERIAL_SEAL_DEFENSE_BONUS = 0.1;
 export const IMPERIAL_SEAL_TURN_MAIN_CITY_BONUS = 12;
 export const RED_HARE_HALBERD_ATTACK_BONUS = 0.15;
+export const MENGHUO_RELIC_DEFENSE_BONUS = 0.15;
+export const LUZHI_DEFEAT_SURRENDER_TROOPS = 15;
 export const YUANSHU_TURN_CAPITAL_BONUS = IMPERIAL_SEAL_TURN_MAIN_CITY_BONUS;
 export const YUANSHU_NEUTRAL_SPAWN_TROOPS = 85;
 export const YUANSHU_AI_RECRUIT_TROOP_CAP = 85;

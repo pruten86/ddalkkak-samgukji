@@ -1,4 +1,9 @@
 import { getScenarioFactionColor, getScenarioFactionShortLabel } from '../game/data';
+import {
+  RELIC_DEFINITIONS,
+  isMajorLegacyFactionId,
+  type MajorLegacyFactionId,
+} from '../game/relics';
 import { getScenarioConfig } from '../game/scenarios';
 import type { CityState, FactionId, PlayableFactionId, ScenarioId } from '../game/types';
 
@@ -10,7 +15,9 @@ interface LegendBarProps {
   playerFaction: PlayableFactionId;
   imperialSealHolder?: FactionId | null;
   redHareHalberdHolder?: FactionId | null;
+  taipingTomeHolder?: FactionId | null;
   guaranteedGreatFireFaction?: FactionId | null;
+  absorbedTraits?: Record<string, string[]>;
 }
 
 export function LegendBar({
@@ -21,7 +28,9 @@ export function LegendBar({
   playerFaction,
   imperialSealHolder = null,
   redHareHalberdHolder = null,
+  taipingTomeHolder = null,
   guaranteedGreatFireFaction = null,
+  absorbedTraits = {},
 }: LegendBarProps) {
   const scenario = getScenarioConfig(scenarioId);
   const majorOrder: FactionId[] =
@@ -47,14 +56,20 @@ export function LegendBar({
             const palette = getScenarioFactionColor(fid, scenarioId);
             const isPlayer = fid === playerFaction;
             const isAmbush = fid === scenario.ambushFaction;
-            const hasSeal = imperialSealHolder === fid;
-            const hasRedHare = redHareHalberdHolder === fid;
-            const hasGreatFire = guaranteedGreatFireFaction === fid;
+            const isAlive = counts[fid] > 0;
+            const hasSeal = isAlive && imperialSealHolder === fid;
+            const hasRedHare = isAlive && redHareHalberdHolder === fid;
+            const hasTaipingTome = isAlive && taipingTomeHolder === fid;
+            const hasGreatFire = isAlive && guaranteedGreatFireFaction === fid;
+            const factionAbsorbed: MajorLegacyFactionId[] =
+              isAlive && scenarioId !== 'if_chaos'
+                ? (absorbedTraits[fid] ?? []).filter(isMajorLegacyFactionId)
+                : [];
             return (
               <div
                 key={fid}
                 data-testid={`legend-item-${fid}`}
-                className="flex items-center gap-1.5 text-xs sm:text-sm"
+                className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm"
               >
                 <span
                   className="inline-block h-3 w-3 shrink-0 rounded-[3px] border"
@@ -90,7 +105,7 @@ export function LegendBar({
                 {hasSeal && (
                   <span
                     data-testid={`legend-seal-${fid}`}
-                    title="전국옥쇄 보유: 방어 +10% · 매 턴 본진 +12"
+                    title="전국옥새 보유: 방어 +10% · 매 턴 본진 +12"
                     className="inline-flex items-center gap-0.5 rounded border border-[#c5941d] bg-[#fbf0cc] px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-[#755004] whitespace-nowrap"
                   >
                     👑 [옥새]
@@ -105,15 +120,37 @@ export function LegendBar({
                     🐎 [적토·화극]
                   </span>
                 )}
+                {hasTaipingTome && (
+                  <span
+                    data-testid={`legend-tome-${fid}`}
+                    title="태평요술서 보유: 기본 징병 100% 미만 페널티 해소"
+                    className="inline-flex items-center gap-0.5 rounded border border-[#b4820a] bg-[#fef3c7] px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-[#713f12] whitespace-nowrap"
+                  >
+                    📜 [요술서]
+                  </span>
+                )}
                 {hasGreatFire && (
                   <span
                     data-testid={`legend-greatfire-${fid}`}
-                    title="화공 극의 보유: 화공 100% 대화재"
+                    title={`${RELIC_DEFINITIONS.menghuo.name} — 방어 +15% · 화공 100% 대화재`}
                     className="inline-flex items-center gap-0.5 rounded border border-[#d9480f] bg-gradient-to-r from-[#fde8d8] to-[#fef3c7] px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-[#9a230b] whitespace-nowrap"
                   >
-                    🔥 [대화계]
+                    🔥 [등갑·대화계]
                   </span>
                 )}
+                {factionAbsorbed.map((traitId) => {
+                  const relic = RELIC_DEFINITIONS[traitId];
+                  return (
+                    <span
+                      key={traitId}
+                      data-testid={`legend-absorbed-${fid}-${traitId}`}
+                      title={`${relic.name} — ${relic.effectSummary}`}
+                      className="inline-flex items-center rounded border border-[#b8924a] bg-[#fdf3d7] px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-[#5c3d08] whitespace-nowrap"
+                    >
+                      [{relic.legendBadge}]
+                    </span>
+                  );
+                })}
               </div>
             );
           })}

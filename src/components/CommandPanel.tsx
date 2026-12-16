@@ -13,6 +13,11 @@ import {
   getRecruitAmount,
   getSendTroops,
 } from '../game/engine';
+import {
+  RELIC_DEFINITIONS,
+  isMajorLegacyFactionId,
+  type MajorLegacyFactionId,
+} from '../game/relics';
 import { getScenarioConfig } from '../game/scenarios';
 import type {
   ChronicleEntry,
@@ -39,7 +44,9 @@ interface CommandPanelProps {
   freeTransportUsedThisTurn: boolean;
   imperialSealHolder?: FactionId | null;
   redHareHalberdHolder?: FactionId | null;
+  taipingTomeHolder?: FactionId | null;
   guaranteedGreatFireFaction?: FactionId | null;
+  absorbedTraits?: Record<string, string[]>;
   isAiTurn: boolean;
   activeAiFaction: FactionId | null;
   chronicle: ChronicleEntry[];
@@ -71,7 +78,9 @@ export function CommandPanel({
   freeTransportUsedThisTurn,
   imperialSealHolder = null,
   redHareHalberdHolder = null,
+  taipingTomeHolder = null,
   guaranteedGreatFireFaction = null,
+  absorbedTraits = {},
   isAiTurn,
   activeAiFaction,
   chronicle,
@@ -93,25 +102,37 @@ export function CommandPanel({
   const selectedHasRedHare = Boolean(
     selectedCity && redHareHalberdHolder && selectedCity.owner === redHareHalberdHolder
   );
+  const selectedHasTaipingTome = Boolean(
+    selectedCity && taipingTomeHolder && selectedCity.owner === taipingTomeHolder
+  );
   const selectedHasGreatFire = Boolean(
     selectedCity && guaranteedGreatFireFaction && selectedCity.owner === guaranteedGreatFireFaction
   );
+  const selectedAbsorbedList: MajorLegacyFactionId[] =
+    selectedCity && scenarioId !== 'if_chaos'
+      ? (absorbedTraits[selectedCity.owner] ?? []).filter(isMajorLegacyFactionId)
+      : [];
   const playerHasGreatFire = guaranteedGreatFireFaction === playerFaction;
   const capitalDefensePct = Math.round(scenario.capitalDefenseBonus * 100);
   const isPlayerCity = selectedCity?.owner === playerFaction;
   const canAct = !isAiTurn && ap > 0 && isPlayerCity;
-  const recruitGain = getRecruitAmount(playerFaction, scenarioId);
-  const minGarrison = getMinGarrisonTroops(playerFaction);
+  const recruitGain = getRecruitAmount(playerFaction, scenarioId, {
+    taipingTomeHolder,
+    absorbedTraits,
+  });
+  const minGarrison = getMinGarrisonTroops(playerFaction, scenarioId, absorbedTraits);
 
   const sendPreview =
     selectedCity && isPlayerCity
-      ? getSendTroops(selectedCity.troops, marchRatio, playerFaction)
+      ? getSendTroops(selectedCity.troops, marchRatio, playerFaction, scenarioId, absorbedTraits)
       : 0;
   const freeTransportReady = canUseFreeTransport(
     playerFaction,
     freeTransportUsedThisTurn,
     cities,
-    selectedCity?.id ?? null
+    selectedCity?.id ?? null,
+    scenarioId,
+    absorbedTraits
   );
   const canMarch =
     !isAiTurn &&
@@ -123,7 +144,7 @@ export function CommandPanel({
     selectedCity && isPlayerCity
       ? selectedCity.adjacent.some((adjId) => cities[adjId].owner !== playerFaction)
       : false;
-  const fireCost = getFireApCost(playerFaction, fireUsesThisTurn);
+  const fireCost = getFireApCost(playerFaction, fireUsesThisTurn, scenarioId, absorbedTraits);
   const remainingFireUses = Math.max(0, maxFireUsesThisTurn - fireUsesThisTurn);
   const fireRange = getFireDamageRange(fireBonusRateThisTurn, playerFaction, playerHasGreatFire);
   const fireRangeText = playerHasGreatFire
@@ -134,7 +155,14 @@ export function CommandPanel({
     !isAiTurn &&
     isPlayerCity &&
     hasAdjacentEnemy &&
-    canUseFireAttack(playerFaction, ap, fireUsesThisTurn, maxFireUsesThisTurn);
+    canUseFireAttack(
+      playerFaction,
+      ap,
+      fireUsesThisTurn,
+      maxFireUsesThisTurn,
+      scenarioId,
+      absorbedTraits
+    );
 
   const selectedPalette = selectedCity
     ? getScenarioFactionColor(selectedCity.owner, scenarioId)
@@ -214,12 +242,31 @@ export function CommandPanel({
                 🐎 [적토·화극] 보유: 모든 공격 전투력 +15% 영구 보너스
               </p>
             )}
+            {selectedHasTaipingTome && (
+              <p
+                data-testid="selected-city-tome-perk"
+                className="mt-1.5 rounded border border-[#c79a26] bg-[#fef3c7] px-2 py-1 text-xs font-bold text-[#713f12]"
+              >
+                📜 [태평요술서] 보유: 기본 징병 페널티(100% 미만) 완전 해소
+              </p>
+            )}
             {selectedHasGreatFire && (
               <p
                 data-testid="selected-city-greatfire-perk"
                 className="mt-1.5 rounded border border-[#d96b27] bg-[#fdebd8] px-2 py-1 text-xs font-bold text-[#9a230b]"
               >
-                🔥 [대화계] 각성: 모든 화공 100% 대화재 발동
+                🔥 [등갑·대화계] 체득: 성지 방어력 +15% · 모든 화공 100% 대화재 발동
+              </p>
+            )}
+            {selectedAbsorbedList.length > 0 && (
+              <p
+                data-testid="selected-city-absorbed-perks"
+                className="mt-1.5 rounded border border-[#c4a15a] bg-[#fdf3d7] px-2 py-1 text-xs font-bold text-[#5c3d08] break-keep"
+              >
+                🏆 계승 유산:{' '}
+                {selectedAbsorbedList
+                  .map((tid) => RELIC_DEFINITIONS[tid].shortBadge)
+                  .join(' · ')}
               </p>
             )}
             {selectedCity.owner === 'luzhi' && (
@@ -227,7 +274,7 @@ export function CommandPanel({
                 data-testid="selected-city-luzhi-perk"
                 className="mt-1.5 rounded border border-[#b45309] bg-gradient-to-r from-[#fef3c7] to-[#fde68a] px-2 py-1 text-xs font-bold text-[#78350f] break-keep"
               >
-                🛡️ [한실금군] 일반 화공 피해 50% 반감 · 맹획 토벌 [대화계]로 관통 가능
+                🛡️ [한실금군] 일반 화공 피해 50% 반감 · [등갑·대화계]로 관통 가능 · 토벌 시 전 성지 +15 귀순
               </p>
             )}
             {selectedCity.owner === 'neutral' && (

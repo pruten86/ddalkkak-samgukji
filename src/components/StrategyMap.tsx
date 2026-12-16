@@ -4,7 +4,7 @@ import {
   getScenarioFactionColor,
   getScenarioFactionShortLabel,
 } from '../game/data';
-import { getCombatForecast, getTransportApCost } from '../game/engine';
+import { getCombatForecast, getTransportApCost, hasAbsorbedTrait } from '../game/engine';
 import { getScenarioConfig } from '../game/scenarios';
 import type {
   CityBurstEffect,
@@ -28,6 +28,8 @@ interface StrategyMapProps {
   firedCitiesThisTurn: CityId[];
   imperialSealHolder?: FactionId | null;
   redHareHalberdHolder?: FactionId | null;
+  guaranteedGreatFireFaction?: FactionId | null;
+  absorbedTraits?: Record<string, string[]>;
   selectedCityId: CityId | null;
   commandMode: CommandMode;
   marchRatio: MarchRatio;
@@ -137,6 +139,8 @@ export function StrategyMap({
   firedCitiesThisTurn,
   imperialSealHolder = null,
   redHareHalberdHolder = null,
+  guaranteedGreatFireFaction = null,
+  absorbedTraits = {},
   selectedCityId,
   commandMode,
   marchRatio,
@@ -149,6 +153,9 @@ export function StrategyMap({
   const vb = isMobile ? MOBILE_VIEWBOX : DESKTOP_VIEWBOX;
   const scenario = getScenarioConfig(scenarioId);
   const isMultiCapital = scenario.capitalCityIds.length > 1;
+  const playerHasFireCombo =
+    playerFaction === 'luxun' ||
+    hasAbsorbedTrait(playerFaction, 'luxun', scenarioId, absorbedTraits);
 
   // Unique undirected road edges
   const roads = useMemo(() => {
@@ -183,7 +190,12 @@ export function StrategyMap({
     if (!selectedCity || selectedCity.owner !== playerFaction) return map;
     if (commandMode === 'idle') return map;
 
-    const transportCost = getTransportApCost(playerFaction, freeTransportUsedThisTurn);
+    const transportCost = getTransportApCost(
+      playerFaction,
+      freeTransportUsedThisTurn,
+      scenarioId,
+      absorbedTraits
+    );
 
     for (const adjId of selectedCity.adjacent) {
       const target = cities[adjId];
@@ -204,8 +216,10 @@ export function StrategyMap({
               scenarioId,
               imperialSealHolder,
               redHareHalberdHolder,
+              guaranteedGreatFireFaction,
+              absorbedTraits,
             }),
-            fireBonus: playerFaction === 'luxun' && firedCitiesThisTurn.includes(adjId),
+            fireBonus: playerHasFireCombo && firedCitiesThisTurn.includes(adjId),
           });
         }
       } else if (commandMode === 'fire' && target.owner !== playerFaction) {
@@ -225,6 +239,9 @@ export function StrategyMap({
     scenarioId,
     imperialSealHolder,
     redHareHalberdHolder,
+    guaranteedGreatFireFaction,
+    absorbedTraits,
+    playerHasFireCombo,
   ]);
 
   return (
@@ -591,7 +608,7 @@ export function StrategyMap({
             const badgeH = isMobile ? 22 : 18;
             const badgeFontSize = isMobile ? 13 : 10.5;
             const isFireBonusMarked =
-              playerFaction === 'luxun' &&
+              playerHasFireCombo &&
               city.owner !== playerFaction &&
               firedCitiesThisTurn.includes(id);
 

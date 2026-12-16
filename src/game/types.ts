@@ -211,6 +211,9 @@ export interface GameState {
   nextTurnBonusAp: number;
   victoryApBonusActive: boolean;
   grandOffensiveActive: boolean;
+  wolfGlanceActive: boolean;
+  unbrokenDefenseStreak: Record<string, number>;
+  lostCitySinceLastTurn: Record<string, boolean>;
   fireUsesThisTurn: number;
   maxFireUsesThisTurn: number;
   fireBonusRateThisTurn: number;
@@ -225,9 +228,13 @@ export interface GameState {
   lubuTargetFaction: PlayableFactionId | null;
   imperialSealHolder: FactionId | null;
   redHareHalberdHolder: FactionId | null;
+  taipingTomeHolder: FactionId | null;
   guaranteedGreatFireFaction: FactionId | null;
   yellowTurbanDefeatedBy: FactionId | null;
   pendingYellowTurbanSurrender: boolean;
+  luzhiSurrenderGranted: boolean;
+  absorbedTraits: Record<string, string[]>;
+  pendingRelics: string[];
   isAiTurn: boolean;
   activeAiFaction: FactionId | null;
   defeatedByFaction: FactionId | null;

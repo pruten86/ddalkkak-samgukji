@@ -13,6 +13,7 @@ import {
   UNIFY_VOICE_PLAYBACK_RATE,
   VOICE_LINES,
   VOICE_PLAYBACK_RATE,
+  getVoiceAssetUrl,
   getVoiceLine,
   getVoicePlaybackRate,
   playVoice,
@@ -57,13 +58,14 @@ class MockAudioElement {
       // Simulate browsers that reset playbackRate to 1.0 when media starts loading/playing
       this.playbackRate = 1.0;
     }
-    if (MockAudioElement.failMp3 && this.src.endsWith('.mp3')) {
+    const cleanPath = this.src.split('?')[0];
+    if (MockAudioElement.failMp3 && cleanPath.endsWith('.mp3')) {
       if (this.onerror) {
         this.onerror();
       }
       return Promise.reject(new Error('Failed to load MP3'));
     }
-    if (MockAudioElement.failWav && this.src.endsWith('.wav')) {
+    if (MockAudioElement.failWav && cleanPath.endsWith('.wav')) {
       if (this.onerror) {
         this.onerror();
       }
@@ -292,7 +294,6 @@ test('getVoicePlaybackRate and playVoice enforce pitch-preserving 1.25x base, 1.
     'sunjian',
     'sunce',
     'yuanshu',
-    'luxun',
     'menghuo',
   ];
   for (const fid of baseLords) {
@@ -300,6 +301,13 @@ test('getVoicePlaybackRate and playVoice enforce pitch-preserving 1.25x base, 1.
     assert.equal(getVoicePlaybackRate(fid), 1.25);
     assert.equal(getVoicePlaybackRate(fid, 'unify'), 1.15);
   }
+
+  // Lu Xun uses pre-mastered atempo MP3 assets (1.05x combat / 1.0x unify) and cache-busting query tag
+  assert.equal(FACTION_SPEED_OFFSET.luxun, -0.2);
+  assert.equal(getVoicePlaybackRate('luxun'), 1.05);
+  assert.equal(getVoicePlaybackRate('luxun', 'unify'), 1.0);
+  assert.equal(getVoiceAssetUrl('luxun_start', 'mp3'), '/voices/luxun_start.mp3?v=241');
+  assert.equal(getVoiceAssetUrl('wei_start', 'mp3'), '/voices/wei_start.mp3');
 
   // Simulate browsers resetting playbackRate = 1.0 inside play()
   MockAudioElement.resetRateDuringPlay = true;

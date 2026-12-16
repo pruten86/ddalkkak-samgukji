@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -26,7 +26,7 @@ import { calculateAchievementScore, calculateVictoryRank } from '../game/engine'
 import { AMBUSH_TAUNT_LINES, PORTRAIT_CROPS } from '../game/portraits';
 import { DEFAULT_SCENARIO_ID, getScenarioConfig } from '../game/scenarios';
 import { sound } from '../game/sound';
-import { UPDATE_NOTES } from '../game/updates';
+import { LATEST_UPDATE_VERSION, UPDATE_NOTES } from '../game/updates';
 import { getVoiceLine, playVoice } from '../game/voices';
 import type {
   AmbushFactionId,
@@ -1015,35 +1015,43 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
 
           <section>
             <h3 className="font-display font-bold text-[#1f1a14]">
-              돌발 사건 및 {scenario.ambushTitle}
+              돌발 사건 · 전리품 및 {scenario.ambushTitle}
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed">
               매 3턴(3, 6, 9턴...)마다 돌발 사건이 발생합니다.{' '}
+              {scenario.id !== 'if_chaos' && (
+                <>
+                  또한 4대 역사 시나리오에서는 경쟁 주요 군웅 세력을 완전히 멸망시키면 해당 군주의
+                  핵심 강점이 담긴 <strong>군웅 유산([+특성])</strong>과 보유 중이던 보물·비기를
+                  한꺼번에 계승합니다.{' '}
+                </>
+              )}
               {scenario.id === 'if_chaos' ? (
                 <>
                   「IF · 천하대란」에서는 매 3턴(3·6·9…)마다 <strong>「대란 총공세」</strong>가
                   발동해 기본 행동력이 <strong>3 AP</strong>로 늘어나며, 다른 반란 군주를 토벌하면
-                  그 세력의 유물·비기(<strong>[적토·화극]</strong>·<strong>[옥새]</strong>·
-                  <strong>[대화계]</strong>·황건 투항)를 모두 흡수합니다. 5턴(또는 어느 반란군이
-                  6성지 이상 차지 시 4턴)에 <strong>{ambushInfo.name}</strong>이 낙양(135)과 선봉
-                  1성지(105)에 동시 친정하며, 매 턴 3회 행동·화공 구사·화공 피해 50% 반감 방진을
-                  펼칩니다(맹획 토벌 <strong>[대화계]</strong>로 방진 관통 가능).{' '}
+                  그 세력의 보물·비기(<strong>[적토·화극]</strong>·<strong>[전국옥새]</strong>·
+                  <strong>[태평요술서]</strong>·<strong>[등갑·대화계]</strong>·황건 투항)를 모두
+                  흡수합니다. 5턴(또는 어느 반란군이 6성지 이상 차지 시 4턴)에{' '}
+                  <strong>{ambushInfo.name}</strong>이 낙양(135)과 선봉 1성지(105)에 동시 친정하며,
+                  노식을 완전히 격파하면 <strong>[한실 정예 금군의 귀순]</strong>으로 아군 보유 전
+                  성지에 정예 귀순병 <strong>+15명</strong>이 즉시 편입됩니다!{' '}
                 </>
               ) : scenario.id === 'warlords_195' ? (
                 <>
                   「195 군웅할거」에서는 3턴 시작 시 중·남부 중립 지역 성지에서{' '}
                   <strong>{ambushInfo.name}</strong>이 독립하며, 옥새 보유 세력을 멸망시키면{' '}
-                  <strong>[옥새] (방어 +10% · 매 턴 본진 +12)</strong> 능력을 영구 계승합니다.{' '}
+                  <strong>[전국옥새] (방어 +10% · 매 턴 본진 +12)</strong> 보물을 영구 계승합니다.{' '}
                 </>
               ) : (
                 <>
-                  또한 5턴 이후 주요 3세력 중 선두가 영토 6~11개를 차지하고 2위와 3개 이상 차이를
-                  벌리면, 취약한 후방 거점에서 <strong>{ambushInfo.name}</strong>이 궐기합니다.{' '}
+                  5턴 이후 주요 3세력 중 선두가 영토 6~11개를 차지하고 2위와 3개 이상 차이를 벌리면,
+                  취약한 후방 거점에서 <strong>{ambushInfo.name}</strong>이 궐기합니다.{' '}
                   {scenario.ambushFaction === 'yellow_turban'
-                    ? '황건적은 취약 거점 최대 2곳에서 동시에 봉기하며, 황건적을 완전히 토벌하면 다음 정기 이벤트 시 「황건적 잔당의 투항」이 발동해 토벌 군주의 모든 성지에 병력 +20이 충원됩니다. '
+                    ? '황건적을 완전히 토벌하면 [태평요술서](징병 100% 미만 페널티 해소)를 영구 노획하고, 다음 정기 이벤트 시 「황건적 잔당의 투항」(전 성지 +20)이 발동합니다. '
                     : scenario.ambushFaction === 'menghuo'
-                      ? '남만군(맹획)은 삼국 수도(성도·허창·건업)를 제외한 비수도 거점에서만 봉기하며, 맹획을 토벌한 군주는 [대화계]를 깨우쳐 이후 모든 화공이 100% 대화재로 발동합니다. '
-                      : '여포를 토벌해 멸망시키면 [적토·화극]을 계승하여 영구적으로 공격력 +15% 보너스를 얻습니다(보유 세력 멸망 시 재계승). '}
+                      ? '남만군(맹획)은 비수도 거점에서만 봉기하며, 맹획을 격파하면 [등갑 방어술과 대화계 극의](방어력 +15% · 모든 화공 100% 대화재, 재계승 가능)를 체득합니다. '
+                      : '여포를 토벌해 멸망시키면 [적토마와 방천화극]을 노획하여 영구적으로 공격력 +15% 보너스를 얻습니다(보유 세력 멸망 시 재계승). '}
                 </>
               )}
               {ambushInfo.name}을 멸망시키면 통일 시 <strong>+1,500점</strong> 보너스를 받습니다.
@@ -1053,28 +1061,33 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
               className="mt-2.5 rounded-md border border-[#d6c5a3] bg-[#f3ead6] px-3 py-2 text-xs leading-relaxed"
             >
               <p className="font-display font-bold text-[#2b2217]">
-                시나리오별 돌발 세력 토벌 보상 요약
+                시나리오별 보물 노획 · 군세 편입 · 유산 계승 요약
               </p>
               <ul className="mt-1 space-y-0.5 text-[11.5px] text-[#453a2d]">
                 <li>
                   • <strong>208 삼국정립 · 여포</strong>: <strong>[적토·화극]</strong> 공격 +15%
-                  (계승)
+                  (재계승)
                 </li>
                 <li>
-                  • <strong>190 반동탁 연합 · 황건적</strong>: <strong>잔당 투항</strong> 다음
-                  이벤트 시 전 성지 병력 +20
+                  • <strong>190 반동탁 연합 · 황건적</strong>: <strong>[태평요술서]</strong> 징병
+                  페널티 해소 + 다음 이벤트 시 전 성지 <strong>+20</strong>
                 </li>
                 <li>
-                  • <strong>195 군웅할거 · 원술</strong>: <strong>[옥새]</strong> 방어 +10% · 매 턴
-                  본진 +12 (계승)
+                  • <strong>195 군웅할거 · 원술</strong>: <strong>[전국옥새]</strong> 방어 +10% · 매 턴
+                  본진 +12 (재계승)
                 </li>
                 <li>
-                  • <strong>228 삼국 명장전 · 맹획</strong>: <strong>[대화계]</strong> 모든 화공
-                  100% 대화재 확정
+                  • <strong>228 삼국 명장전 · 맹획</strong>: <strong>[등갑·대화계]</strong> 방어
+                  +15% · 화공 100% 대화재 (재계승)
                 </li>
                 <li>
-                  • <strong>IF · 천하대란 · 노식</strong>: <strong>[한실금군]</strong> 격파 시 승전
-                  +1 AP · 통일 +1,500점 (4대 반란군 토벌 시 유물·비기 흡수)
+                  • <strong>IF · 천하대란 · 노식</strong>: <strong>[한실 정예 금군의 귀순]</strong> 토벌
+                  즉시 전 성지 금군 <strong>+15</strong> 편입 · 통일 +1,500점
+                </li>
+                <li>
+                  • <strong>4대 역사 시나리오 공통</strong>: 주요 군웅 멸망 시 보물·명분·군세·병략 유산(
+                  <strong>[+명문/+폭정/+맹호/+패도/+강습/+인덕/+화공/+북벌/+낭고/+화계]</strong>)
+                  영구 계승
                 </li>
               </ul>
             </div>
@@ -1172,12 +1185,47 @@ export function EndTurnConfirmModal({
   );
 }
 
+function renderUpdateInlineCode(segment: string, keyPrefix: string): ReactNode[] {
+  const parts = segment.split(/(`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
+      return (
+        <span
+          key={`${keyPrefix}-c-${idx}`}
+          className="font-semibold text-[#5b431c]"
+        >
+          {part.slice(1, -1)}
+        </span>
+      );
+    }
+    return part;
+  });
+}
+
+function renderUpdateNoteText(raw: string): ReactNode[] {
+  const parts = raw.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
+      return (
+        <strong
+          key={`b-${idx}`}
+          className="font-bold text-[#1f1a14]"
+        >
+          {renderUpdateInlineCode(part.slice(2, -2), `b-${idx}`)}
+        </strong>
+      );
+    }
+    return <span key={`t-${idx}`}>{renderUpdateInlineCode(part, `t-${idx}`)}</span>;
+  });
+}
+
 interface UpdatesModalProps {
   onClose: () => void;
   onJumpScenario?: (scenarioId: ScenarioId) => void;
+  onEnterLobby?: () => void;
 }
 
-export function UpdatesModal({ onClose, onJumpScenario }: UpdatesModalProps) {
+export function UpdatesModal({ onClose, onJumpScenario, onEnterLobby }: UpdatesModalProps) {
   return (
     <div
       role="dialog"
@@ -1186,7 +1234,7 @@ export function UpdatesModal({ onClose, onJumpScenario }: UpdatesModalProps) {
       data-testid="updates-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-4"
     >
-      <div className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-lg border-2 border-[#b49b6c] bg-[#faf3e3] shadow-2xl">
+      <div className="flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-lg border-2 border-[#b49b6c] bg-[#faf3e3] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-2 border-b border-[#dfd0b3] bg-[#f2e6ce] px-4 py-3.5 sm:px-5">
           <div className="flex items-center gap-2.5">
@@ -1204,7 +1252,7 @@ export function UpdatesModal({ onClose, onJumpScenario }: UpdatesModalProps) {
                 업데이트 소식
               </h2>
               <p className="text-[11px] font-semibold text-[#755e3c]">
-                딸깍 삼국지 최신 패치 노트
+                딸깍 삼국지 최신 패치 노트 · {LATEST_UPDATE_VERSION}
               </p>
             </div>
           </div>
@@ -1229,6 +1277,7 @@ export function UpdatesModal({ onClose, onJumpScenario }: UpdatesModalProps) {
             return (
               <article
                 key={entry.version}
+                data-testid={`update-card-${entry.version}`}
                 className={`rounded-lg border p-3.5 sm:p-4 ${
                   isLatest
                     ? 'border-[#c4973c] bg-gradient-to-b from-[#fdf6e1] to-[#f6ead0] shadow-sm'
@@ -1243,14 +1292,18 @@ export function UpdatesModal({ onClose, onJumpScenario }: UpdatesModalProps) {
                       if (entry.jumpScenarioId && onJumpScenario) {
                         sound.playSplashStart();
                         onJumpScenario(entry.jumpScenarioId);
+                      } else if (onEnterLobby) {
+                        sound.playSplashStart();
+                        onEnterLobby();
                       }
                     }}
-                    aria-label={`${entry.title} — ${entry.jumpLabel ?? '바로 출정'}`}
+                    aria-label={`${entry.title} — ${entry.jumpLabel ?? '지금 바로 출정하기'}`}
                     className="group relative mb-3 block aspect-[16/9] w-full cursor-pointer overflow-hidden rounded-md border border-[#d4a017]/85 bg-[#1b140d] shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8f1d1d]"
                   >
                     <img
                       src={entry.bannerImage}
                       alt={entry.title}
+                      referrerPolicy="no-referrer"
                       draggable={false}
                       className="block h-full w-full select-none object-cover transition-transform duration-200 group-hover:scale-[1.015]"
                     />
@@ -1268,7 +1321,7 @@ export function UpdatesModal({ onClose, onJumpScenario }: UpdatesModalProps) {
                     {entry.version}
                   </span>
                   {entry.badge && (
-                    <span className="rounded bg-[#b45309] px-1.5 py-0.5 text-[10px] font-black tracking-wider text-[#fffbeb]">
+                    <span className="rounded bg-[#b91c1c] px-1.5 py-0.5 text-[10px] font-black tracking-wider text-[#fffbeb]">
                       {entry.badge}
                     </span>
                   )}
@@ -1277,7 +1330,7 @@ export function UpdatesModal({ onClose, onJumpScenario }: UpdatesModalProps) {
                   </span>
                 </div>
 
-                <h3 className="mt-2 font-display text-base font-black leading-snug text-[#1f1a14] break-keep">
+                <h3 className="mt-2 font-display text-base font-black leading-snug text-[#1f1a14] break-keep sm:text-[17px]">
                   {entry.title}
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-[#473c2e] break-keep">
@@ -1285,7 +1338,7 @@ export function UpdatesModal({ onClose, onJumpScenario }: UpdatesModalProps) {
                 </p>
 
                 {entry.previewPortraits && entry.previewPortraits.length > 0 && (
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <div className="mt-3 flex flex-wrap items-center gap-2.5">
                     {entry.previewPortraits.map((fid) => (
                       <div key={fid} className="flex flex-col items-center gap-0.5">
                         <LordPortrait
@@ -1301,17 +1354,43 @@ export function UpdatesModal({ onClose, onJumpScenario }: UpdatesModalProps) {
                   </div>
                 )}
 
-                <ul className="mt-3 space-y-1 border-t border-[#dfd0b3] pt-2.5 text-xs leading-relaxed text-[#382f24]">
-                  {entry.highlights.map((item) => (
-                    <li key={item} className="flex items-start gap-1.5 break-keep">
-                      <span
-                        aria-hidden="true"
-                        className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#9e2a22]"
-                      />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
+                {entry.sections && entry.sections.length > 0 ? (
+                  <div className="mt-3.5 space-y-3 border-t border-[#dfd0b3] pt-3">
+                    {entry.sections.map((section, sIdx) => (
+                      <section
+                        key={section.heading}
+                        className={sIdx > 0 ? 'border-t border-[#e5d8bd] pt-2.5' : undefined}
+                      >
+                        <h4 className="font-display text-xs font-black text-[#261d14] break-keep sm:text-[13px]">
+                          {section.heading}
+                        </h4>
+                        <ul className="mt-1.5 space-y-1.5 text-xs leading-relaxed text-[#382f24]">
+                          {section.items.map((item) => (
+                            <li key={item} className="flex items-start gap-1.5 break-keep">
+                              <span
+                                aria-hidden="true"
+                                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#9e2a22]"
+                              />
+                              <span className="break-keep">{renderUpdateNoteText(item)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    ))}
+                  </div>
+                ) : (
+                  <ul className="mt-3 space-y-1 border-t border-[#dfd0b3] pt-2.5 text-xs leading-relaxed text-[#382f24]">
+                    {entry.highlights.map((item) => (
+                      <li key={item} className="flex items-start gap-1.5 break-keep">
+                        <span
+                          aria-hidden="true"
+                          className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#9e2a22]"
+                        />
+                        <span className="break-keep">{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
                 {entry.jumpScenarioId && onJumpScenario && (
                   <button

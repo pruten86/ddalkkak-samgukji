@@ -4,7 +4,13 @@ import {
   getScenarioFactionLabel,
   getScenarioFactionStats,
 } from '../game/data';
+import { hasAbsorbedTrait, hasWolfGlance } from '../game/engine';
 import type { PortraitEmotion } from '../game/portraits';
+import {
+  RELIC_DEFINITIONS,
+  isMajorLegacyFactionId,
+  type MajorLegacyFactionId,
+} from '../game/relics';
 import type { AmbushFactionId, FactionId, PlayableFactionId, ScenarioId } from '../game/types';
 import { LordPortrait } from './LordPortrait';
 
@@ -25,7 +31,11 @@ interface LordStatusBarProps {
   freeTransportUsedThisTurn?: boolean;
   imperialSealHolder?: FactionId | null;
   redHareHalberdHolder?: FactionId | null;
+  taipingTomeHolder?: FactionId | null;
   guaranteedGreatFireFaction?: FactionId | null;
+  absorbedTraits?: Record<string, string[]>;
+  wolfGlanceActive?: boolean;
+  unbrokenDefenseStreak?: Record<string, number>;
 }
 
 export function LordStatusBar({
@@ -45,7 +55,11 @@ export function LordStatusBar({
   freeTransportUsedThisTurn = false,
   imperialSealHolder = null,
   redHareHalberdHolder = null,
+  taipingTomeHolder = null,
   guaranteedGreatFireFaction = null,
+  absorbedTraits = {},
+  wolfGlanceActive = false,
+  unbrokenDefenseStreak = {},
 }: LordStatusBarProps) {
   const factionInfo = FACTIONS[playerFaction];
   const playerPalette = getScenarioFactionColor(playerFaction, scenarioId);
@@ -58,12 +72,27 @@ export function LordStatusBar({
         : `${factionInfo.shortName} · ${factionInfo.ruler}`;
   const ambushInfo = FACTIONS[ambushFaction];
   const ambushPalette = getScenarioFactionColor(ambushFaction, scenarioId);
-  const isFireSpecialist = playerFaction === 'wu' || playerFaction === 'luxun';
-  const isZhugeLiang = playerFaction === 'zhugeliang';
+  const hasAbsorbedWu = hasAbsorbedTrait(playerFaction, 'wu', scenarioId, absorbedTraits);
+  const hasAbsorbedZhuge = hasAbsorbedTrait(
+    playerFaction,
+    'zhugeliang',
+    scenarioId,
+    absorbedTraits
+  );
+  const isFireSpecialist = playerFaction === 'wu' || playerFaction === 'luxun' || hasAbsorbedWu;
+  const isZhugeLiang = playerFaction === 'zhugeliang' || hasAbsorbedZhuge;
   const isSunJian = playerFaction === 'sunjian';
+  const isYuanShao = playerFaction === 'yuanshao';
+  const playerHasWolfGlance = hasWolfGlance(playerFaction, scenarioId, absorbedTraits);
+  const playerWolfStreak = unbrokenDefenseStreak[playerFaction] ?? 0;
   const playerHoldsSeal = imperialSealHolder === playerFaction;
   const playerHoldsRedHare = redHareHalberdHolder === playerFaction;
+  const playerHoldsTaipingTome = taipingTomeHolder === playerFaction;
   const playerHasGreatFire = guaranteedGreatFireFaction === playerFaction;
+  const playerAbsorbedList: MajorLegacyFactionId[] =
+    scenarioId !== 'if_chaos'
+      ? (absorbedTraits[playerFaction] ?? []).filter(isMajorLegacyFactionId)
+      : [];
   const fireCompleted = remainingFireUses <= 0;
   const fireBadgeLabel = fireCompleted
     ? '🔥 화공 완료'
@@ -110,6 +139,34 @@ export function LordStatusBar({
                 </span>
               </div>
 
+              {isYuanShao && (
+                <span
+                  data-testid="hud-yuanshao-trait"
+                  className="inline-flex shrink-0 items-center rounded border border-[#137a63]/55 bg-[#e1f2ee] px-2 py-0.5 text-[11px] font-bold text-[#0c5242] whitespace-nowrap sm:text-xs"
+                >
+                  매 턴 전 거점 +5 (최대 +40)
+                </span>
+              )}
+
+              {playerHasWolfGlance && (
+                <span
+                  data-testid="hud-wolf-glance-status"
+                  className={`inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-extrabold whitespace-nowrap sm:text-xs ${
+                    wolfGlanceActive
+                      ? 'border-[#c5941d] bg-gradient-to-r from-[#fef3c7] to-[#fde68a] text-[#6e4303] shadow-[0_1px_3px_rgba(184,134,11,0.28)]'
+                      : playerWolfStreak >= 1
+                        ? 'border-[#1d4f82]/70 bg-[#dbeafe] text-[#153c66]'
+                        : 'border-[#9fb3c8] bg-[#e9eff6] text-[#35516e]'
+                  }`}
+                >
+                  {wolfGlanceActive
+                    ? '⚡ 낭고 대공세! (3 AP)'
+                    : playerWolfStreak >= 1
+                      ? '🛡️ 낭고 1/2 (수성 시 다음 턴 3 AP)'
+                      : '🛡️ 낭고 0/2'}
+                </span>
+              )}
+
               {isFireSpecialist && (
                 <span
                   data-testid="hud-fire-status"
@@ -148,7 +205,7 @@ export function LordStatusBar({
               {playerHoldsSeal && (
                 <span
                   data-testid="hud-imperial-seal"
-                  title="방어 +10% · 매 턴 본진 +12"
+                  title={`${RELIC_DEFINITIONS.yuanshu.name} — ${RELIC_DEFINITIONS.yuanshu.effectSummary}`}
                   className="inline-flex shrink-0 items-center gap-1 rounded border border-[#c5941d] bg-[#fbf0cc] px-2 py-0.5 text-[11px] font-extrabold text-[#6e4c05] shadow-[0_1px_2px_rgba(184,134,11,0.18)] whitespace-nowrap sm:text-xs"
                 >
                   👑 [옥새] 방어 +10% · 본진 +12
@@ -158,22 +215,48 @@ export function LordStatusBar({
               {playerHoldsRedHare && (
                 <span
                   data-testid="hud-red-hare-halberd"
-                  title="공격 +15%"
+                  title={`${RELIC_DEFINITIONS.lubu.name} — ${RELIC_DEFINITIONS.lubu.effectSummary}`}
                   className="inline-flex shrink-0 items-center gap-1 rounded border border-[#b8291d] bg-gradient-to-r from-[#fae2dc] to-[#fbf0cc] px-2 py-0.5 text-[11px] font-extrabold text-[#7d1810] shadow-[0_1px_2px_rgba(158,42,34,0.18)] whitespace-nowrap sm:text-xs"
                 >
                   🐎 [적토·화극] 공격 +15%
                 </span>
               )}
 
+              {playerHoldsTaipingTome && (
+                <span
+                  data-testid="hud-taiping-tome"
+                  title={`${RELIC_DEFINITIONS.yellow_turban.name} — ${RELIC_DEFINITIONS.yellow_turban.effectSummary}`}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-[#b4820a] bg-[#fef3c7] px-2 py-0.5 text-[11px] font-extrabold text-[#713f12] shadow-[0_1px_2px_rgba(180,130,10,0.16)] whitespace-nowrap sm:text-xs"
+                >
+                  {playerFaction === 'yellow_turban'
+                    ? '📜 [태평요술서] 보유'
+                    : '📜 [태평요술서] 징병 페널티 해소'}
+                </span>
+              )}
+
               {playerHasGreatFire && (
                 <span
                   data-testid="hud-great-fire-mastery"
-                  title="화공 100% 대화재"
+                  title={`${RELIC_DEFINITIONS.menghuo.name} — ${RELIC_DEFINITIONS.menghuo.effectSummary}`}
                   className="inline-flex shrink-0 items-center gap-1 rounded border border-[#d9480f] bg-gradient-to-r from-[#fde8d8] to-[#fef3c7] px-2 py-0.5 text-[11px] font-extrabold text-[#9a230b] shadow-[0_1px_2px_rgba(217,72,15,0.18)] whitespace-nowrap sm:text-xs"
                 >
-                  🔥 [대화계] 화공 100% 대화재
+                  🔥 [등갑·대화계] 방어 +15% · 100% 대화재
                 </span>
               )}
+
+              {playerAbsorbedList.map((traitId) => {
+                const relic = RELIC_DEFINITIONS[traitId];
+                return (
+                  <span
+                    key={traitId}
+                    data-testid={`hud-absorbed-trait-${traitId}`}
+                    title={`${relic.name} — ${relic.effectSummary}`}
+                    className="inline-flex shrink-0 items-center rounded border border-[#b8924a] bg-[#fdf3d7] px-2 py-0.5 text-[11px] font-extrabold text-[#5c3d08] whitespace-nowrap sm:text-xs"
+                  >
+                    {relic.shortBadge}
+                  </span>
+                );
+              })}
 
               {southeastWindActive && (
                 <span

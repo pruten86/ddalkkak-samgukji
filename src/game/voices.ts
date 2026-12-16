@@ -20,14 +20,28 @@ export const VOICE_PLAYBACK_RATE = 1.25;
 /** 천하통일 결산 전용 육성 재생 배속 (엔딩의 여운과 위엄 유지, preservesPitch 적용) */
 export const UNIFY_VOICE_PLAYBACK_RATE = 1.15;
 
-/** 차분하고 느긋한 어조 캐릭터 추가 배속 보정 (+0.05 -> 1.30배속, 통일 대사 제외) */
+/** 세력별 재생 배속 보정 (차분한 군웅 +0.05 -> 1.30x, 사전 atempo 마스터링된 육손 -0.20 -> 1.05x) */
 export const FACTION_SPEED_OFFSET: Partial<Record<VoicedFactionId, number>> = {
   zhugeliang: 0.05,
   simayi: 0.05,
   yuanshao: 0.05,
   yellow_turban: 0.05,
   luzhi: 0.05,
+  luxun: -0.2,
 };
+
+/** 신규 교체된 보이스 파일의 브라우저 캐시 무효화 쿼리 버전 */
+export const VOICE_ASSET_CACHE_TAG: Partial<Record<VoicedFactionId, string>> = {
+  luxun: '241',
+};
+
+export function getVoiceAssetUrl(baseKey: string, ext: 'mp3' | 'wav' = 'mp3'): string {
+  const matchedFaction = (Object.keys(VOICE_ASSET_CACHE_TAG) as VoicedFactionId[]).find((fid) =>
+    baseKey.startsWith(`${fid}_`)
+  );
+  const tag = matchedFaction ? VOICE_ASSET_CACHE_TAG[matchedFaction] : undefined;
+  return tag ? `/voices/${baseKey}.${ext}?v=${tag}` : `/voices/${baseKey}.${ext}`;
+}
 
 /** 타격음 직후 보이스 발동 기본 딜레이 (ms) */
 export const DEFAULT_VOICE_DELAY_MS = 15;
@@ -40,7 +54,7 @@ export const UNIFY_VOICE_DELAY_MS = 200;
 
 export function getVoicePlaybackRate(factionId: string, event?: VoiceEvent): number {
   if (event === 'unify') {
-    return UNIFY_VOICE_PLAYBACK_RATE;
+    return factionId === 'luxun' ? 1.0 : UNIFY_VOICE_PLAYBACK_RATE;
   }
   const offset = (FACTION_SPEED_OFFSET as Record<string, number | undefined>)[factionId] ?? 0;
   return Math.round((VOICE_PLAYBACK_RATE + offset) * 100) / 100;
@@ -256,7 +270,7 @@ function startAudioPlayback(baseKey: string, targetRate: number, gen: number): v
   if (!AudioCtor) return;
 
   try {
-    const mp3Audio = new AudioCtor(`/voices/${baseKey}.mp3`);
+    const mp3Audio = new AudioCtor(getVoiceAssetUrl(baseKey, 'mp3'));
     mp3Audio.volume = 1.0;
     applyPitchPreservingRate(mp3Audio, targetRate);
     mp3Audio.onloadedmetadata = () => {
@@ -276,7 +290,7 @@ function startAudioPlayback(baseKey: string, targetRate: number, gen: number): v
         mp3Audio.onended = null;
         mp3Audio.onloadedmetadata = null;
         mp3Audio.onplay = null;
-        const wavAudio = new AudioCtor(`/voices/${baseKey}.wav`);
+        const wavAudio = new AudioCtor(getVoiceAssetUrl(baseKey, 'wav'));
         wavAudio.volume = 1.0;
         applyPitchPreservingRate(wavAudio, targetRate);
         wavAudio.onloadedmetadata = () => {
@@ -424,7 +438,7 @@ export function preloadScenarioVoices(
     if (preloadedKeys.has(key)) continue;
     preloadedKeys.add(key);
     try {
-      const audio = new AudioCtor(`/voices/${key}.mp3`);
+      const audio = new AudioCtor(getVoiceAssetUrl(key, 'mp3'));
       audio.preload = 'auto';
       audio.onerror = () => {
         // Silently ignore missing optional voice assets during preload

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ArrowLeft, Trophy, Volume2 } from 'lucide-react';
+import { ArrowLeft, Bell, Trophy, Volume2 } from 'lucide-react';
 import {
   FACTIONS,
   VICTORY_RANK_GUIDE_TEXT,
@@ -13,6 +13,7 @@ import {
   getScenarioFactionStartSummary,
 } from '../game/scenarios';
 import type { PlayableFactionId, ScenarioId } from '../game/types';
+import { LATEST_UPDATE_VERSION } from '../game/updates';
 import { playVoice, preloadScenarioVoices } from '../game/voices';
 import { LordPortrait } from './LordPortrait';
 
@@ -24,6 +25,8 @@ interface LobbyScreenProps {
   onStart: () => void;
   onBackToSplash: () => void;
   onOpenHallOfFame: () => void;
+  hasUnreadUpdate?: boolean;
+  onOpenUpdates?: () => void;
 }
 
 function getDisplayFactionOrder(scenarioId: ScenarioId): PlayableFactionId[] {
@@ -55,6 +58,8 @@ export function LobbyScreen({
   onStart,
   onBackToSplash,
   onOpenHallOfFame,
+  hasUnreadUpdate = false,
+  onOpenUpdates,
 }: LobbyScreenProps) {
   const scenario = getScenarioConfig(selectedScenario);
   const isMultiCapital = scenario.capitalCityIds.length > 1;
@@ -88,14 +93,47 @@ export function LobbyScreen({
           <span>타이틀로</span>
         </button>
 
-        <span
-          data-testid="lobby-top-capital-hint"
-          className="text-xs font-medium text-[#6a5b47] hidden sm:inline"
-        >
-          {isMultiCapital
-            ? '삼국 수도 성도·허창·건업 점령 시 매 턴 +15 병력 · 수성 +10%'
-            : '황성 낙양 점령 시 매 턴 +20 병력 · 방어 +10%'}
-        </span>
+        <div className="flex items-center gap-3">
+          <span
+            data-testid="lobby-top-capital-hint"
+            className="hidden text-xs font-medium text-[#6a5b47] md:inline"
+          >
+            {isMultiCapital
+              ? '삼국 수도 성도·허창·건업 점령 시 매 턴 +15 병력 · 수성 +10%'
+              : '황성 낙양 점령 시 매 턴 +20 병력 · 방어 +10%'}
+          </span>
+
+          {onOpenUpdates && (
+            <button
+              type="button"
+              onClick={onOpenUpdates}
+              data-testid="btn-lobby-updates"
+              aria-label={`업데이트 소식 ${LATEST_UPDATE_VERSION} 보기`}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#c6b391] bg-[#faf4e6]/95 px-3.5 py-2 text-xs font-bold text-[#3a3025] shadow-xs transition-colors hover:bg-[#efe4cc] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap"
+            >
+              <Bell className="h-3.5 w-3.5 shrink-0 text-[#9e2a22]" aria-hidden="true" />
+              <span>업데이트 소식</span>
+              <span
+                data-testid="lobby-updates-version"
+                className="font-display text-[11px] font-black tracking-wide text-[#7c2d12]"
+              >
+                {LATEST_UPDATE_VERSION}
+              </span>
+              {hasUnreadUpdate && (
+                <span
+                  data-testid="lobby-updates-new-badge"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#b91c1c] px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-[#fef3c7]"
+                >
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#fca5a5]"
+                    aria-hidden="true"
+                  />
+                  <span>NEW</span>
+                </span>
+              )}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Main Lobby Content */}
@@ -237,6 +275,15 @@ export function LobbyScreen({
                 계승
               </p>
             )}
+            {selectedScenario !== 'if_chaos' && (
+              <p
+                data-testid="lobby-legacy-rule"
+                className="text-xs font-semibold text-[#7a5a18] sm:text-sm"
+              >
+                ★ 경쟁 군웅 세력을 완전히 멸망시키면 해당 군주의 고유 유산([+특성])과 보유 유물을
+                영구 흡수합니다
+              </p>
+            )}
             {selectedScenario === 'if_chaos' && (
               <div
                 data-testid="lobby-if-chaos-rules"
@@ -246,7 +293,7 @@ export function LobbyScreen({
                   ⚡ 특수 규칙: 매 3턴(3·6·9…) 대란 총공세 행동력 3 AP · 반란군 토벌 시 유물/비기 흡수
                 </p>
                 <p className="rounded-md border border-[#991b1b]/55 bg-gradient-to-r from-[#fef3c7] to-[#fde8d8] px-2.5 py-1.5 text-[#7f1d1d] break-keep">
-                  👑 최종 보스: 한실 토벌군 노식 [한실금군] (5턴 2거점 친정 · 3회 행동 · 화공 구사)
+                  👑 최종 보스: 한실 토벌군 노식 [한실금군] (5턴 2거점 친정 · 토벌 시 전 성지 금군 +15 즉시 합류)
                 </p>
               </div>
             )}
@@ -268,13 +315,13 @@ export function LobbyScreen({
                   className="inline-flex items-center rounded-full border border-[#d6c8ad]/80 bg-[#f6efe0]/85 px-2.5 py-0.5 text-[11px] font-medium text-[#5a4a3a] break-keep"
                 >
                   {selectedScenario === 'if_chaos'
-                    ? '최종 보스: 대장군 노식 [한실금군] (5턴 2거점 친정 · 화공 반감)'
+                    ? '최종 보스: 대장군 노식 [한실금군] (토벌 시 전 성지 +15 귀순)'
                     : selectedScenario === 'warlords_195'
                       ? '돌발 변란: 원술 [옥새] (중립 지역 성지 출현 · 처치 시 계승)'
                       : selectedScenario === 'anti_dongzhuo'
-                        ? '돌발 변란: 황건적 [봉기] (2거점 봉기 · 토벌 시 잔당 투항)'
+                        ? '돌발 변란: 황건적 [봉기] (토벌 시 [태평요술서] + 잔당 투항)'
                         : selectedScenario === 'late_three_kingdoms'
-                          ? '돌발 변란: 남만군 맹획 [등갑] (토벌 시 [대화계] 습득)'
+                          ? '돌발 변란: 남만군 맹획 [등갑] (토벌 시 [등갑·대화계] 방어+15%·대화재)'
                           : '돌발 변란: 여포 [무쌍] (토벌 시 [적토·화극] 계승)'}
                 </span>
               </div>

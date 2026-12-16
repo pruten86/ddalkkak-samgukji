@@ -18,6 +18,7 @@ import {
   getLobbyStartButtonLabel,
 } from '../components/LobbyScreen';
 import {
+  advanceWolfGlanceTurn,
   applyEndOfRoundGrowth,
   calculateAchievementScore,
   calculateVictoryRank,
@@ -26,18 +27,22 @@ import {
   checkAmbushAppearance,
   checkLuBuAppearance,
   countTerritories,
+  countTotalTroops,
   createGreatFireMasteryModal,
   createImperialSealModal,
   createInitialCities,
   createInitialGameState,
   createRedHareHalberdModal,
+  distributeCappedCityBonus,
   executeFireAttack,
   executeLuzhiAiFire,
   executeMarchOrTransport,
   executeRecruit,
   formatEliminationRewardMessage,
   formatGreatFireMasteryAiLog,
+  formatLuzhiDefeatSurrenderLog,
   formatRedHareHalberdAiLog,
+  formatTaipingTomeAiLog,
   formatYellowTurbanDefeatSurrenderLog,
   getAiMaxActions,
   getAttackMultiplier,
@@ -52,21 +57,28 @@ import {
   getRecruitAmount,
   getSendTroops,
   getTransportApCost,
+  hasAbsorbedTrait,
   hasDefeatedAmbush,
   hasDefeatedLuBu,
+  hasWolfGlance,
   isGrandOffensiveTurn,
   isMajorEliminationReward,
   planAiAction,
+  recordWolfGlanceBattleLoss,
   reserveVictoryBonusAp,
   resolveCombat,
   resolveImperialSealInheritance,
+  resolveLuzhiDefeatSurrender,
+  resolveMajorLegacyAbsorption,
   resolveMengHuoDefeatMastery,
   resolveNextPlayerTurnAp,
   resolveRedHareHalberdInheritance,
+  resolveTaipingTomeInheritance,
   resolveYellowTurbanDefeat,
   rollFireOutcome,
   triggerThreeTurnEvent,
 } from './engine';
+import { MAJOR_LEGACY_FACTION_IDS, RELIC_DEFINITIONS, formatLegacyAbsorptionLog } from './relics';
 import { SCENARIO_ORDER, getScenarioConfig } from './scenarios';
 import type { CityId } from './types';
 
@@ -632,14 +644,14 @@ test('new playable faction passives: Dong Zhuo plunder & recruit -15%, Yuan Shao
   assert.equal(dzAttack.cities.luoyang.owner, 'dongzhuo');
   assert.equal(dzAttack.cities.luoyang.troops, dzAttack.battle.remainingTroops + 15 + 10);
 
-  // 2. Yuan Shao [명문]: every owned city gains +6 troops at end of round
+  // 2. Yuan Shao [명문]: every owned city gains +5 troops at end of round (capped at +40 total)
   const citiesYs = createInitialCities('anti_dongzhuo');
   citiesYs.xuchang.owner = 'yuanshao';
   citiesYs.xuchang.troops = 40;
   const ysGrowth = applyEndOfRoundGrowth(citiesYs);
-  assert.equal(ysGrowth.cities.ye.troops, 76);
-  assert.equal(ysGrowth.cities.beiping.troops, 61);
-  assert.equal(ysGrowth.cities.xuchang.troops, 46);
+  assert.equal(ysGrowth.cities.ye.troops, 75);
+  assert.equal(ysGrowth.cities.beiping.troops, 60);
+  assert.equal(ysGrowth.cities.xuchang.troops, 45);
   assert.equal(ysGrowth.yuanshaoBonusCities.length, 3);
 
   // 3. Sun Jian [맹호]: atk 1.15 vs rivals, 1.25 (+25%) vs neutral cities, minimum garrison 1 instead of 5
@@ -1424,8 +1436,8 @@ test('Original 3 scenarios preserve single imperial capital Luoyang (+20/turn, +
     cities.jianye.troops = 50;
 
     const growth = applyEndOfRoundGrowth(cities, sid);
-    // Only luoyang receives +20 capital supply (account for yuanshao +6 in anti_dongzhuo if holder === 'yuanshao')
-    const extraPerCity = holder === 'yuanshao' ? 6 : 0;
+    // Only luoyang receives +20 capital supply (account for yuanshao +5 in anti_dongzhuo if holder === 'yuanshao')
+    const extraPerCity = holder === 'yuanshao' ? 5 : 0;
     assert.equal(growth.cities.luoyang.troops, 50 + 20 + extraPerCity);
     assert.equal(growth.cities.chengdu.troops, 50 + extraPerCity);
     assert.equal(growth.cities.xuchang.troops, 50 + extraPerCity);
@@ -1515,7 +1527,7 @@ test('190 anti_dongzhuo Yellow Turban final city defeat reserves yellowTurbanDef
   assert.equal(playerRes.pendingYellowTurbanSurrender, true);
   assert.equal(
     formatYellowTurbanDefeatSurrenderLog('sunjian', 'sunjian'),
-    '🏆 황건적 토벌 완료! 다음 정기 이벤트 시 황건적 잔당이 투항하여 병력을 충원합니다.'
+    '🏆 황건적 토벌 완료! [태평요술서] 노획 및 다음 정기 이벤트 시 잔당이 투항하여 병력을 충원합니다.'
   );
   // Existing player +1 AP elimination bonus remains intact
   assert.equal(
@@ -1547,7 +1559,7 @@ test('190 anti_dongzhuo Yellow Turban final city defeat reserves yellowTurbanDef
   assert.equal(aiRes.pendingYellowTurbanSurrender, true);
   assert.equal(
     formatYellowTurbanDefeatSurrenderLog('dongzhuo', 'sunjian'),
-    '🏆 동탁이(가) 황건적을 토벌했습니다! 다음 정기 이벤트 시 황건적 잔당이 동탁에게 투항합니다.'
+    '🏆 동탁이(가) 황건적을 토벌하고 [태평요술서]를 노획했습니다! 다음 정기 이벤트 시 잔당이 동탁에게 투항합니다.'
   );
 });
 
@@ -1902,7 +1914,7 @@ test('208 Lu Bu defeat grants [적토·화극] (+15% atk), avoids Lu Bu double-c
   );
 });
 
-test('228 Meng Huo defeat unlocks [대화계] (100% guaranteed Great Fire), preserves Lu Xun -50%/-60%, and never re-inherits', () => {
+test('228 Meng Huo defeat unlocks [남만 등갑과 화유통] (+15% Defense + 100% Great Fire), preserves Lu Xun -50%/-60%, and re-inherits on holder elimination', () => {
   // 1) Initial state starts with null
   const initial = createInitialGameState('zhugeliang', 'playing', 'late_three_kingdoms');
   assert.equal(initial.guaranteedGreatFireFaction, null);
@@ -1929,35 +1941,43 @@ test('228 Meng Huo defeat unlocks [대화계] (100% guaranteed Great Fire), pres
   );
   assert.equal(mastery.acquiredNow, true);
   assert.equal(mastery.nextMasteryFaction, 'zhugeliang');
+  assert.equal(mastery.previousHolder, 'menghuo');
 
-  // Exact player modal & AI log text
+  // Exact player modal & AI log text + +15% defense multiplier without fire vulnerability
   const modal = createGreatFireMasteryModal();
   assert.equal(modal.type, 'great_fire_mastery');
   assert.equal(
     modal.description,
-    '🔥 화공 극의 습득! 등갑군을 불태운 경험으로 [대화계]를 깨우쳤습니다! 이후 모든 화공이 100% 대화재로 발동합니다!'
+    '🔥 등갑 방어술과 대화계 극의 체득! 모든 성지 방어력 +15%와 함께 이후 모든 화공이 100% 대화재로 발동합니다!'
   );
   assert.equal(
     formatGreatFireMasteryAiLog('simayi'),
-    '🔥 [대화계] 사마의이(가) 남만군 맹획을 토벌하고 화공의 극의를 깨우쳤습니다!'
+    '🔥 [등갑·대화계] 사마의이(가) 남만군 (맹획)을(를) 격파하고 등갑 방어술과 대화계 극의를 체득했습니다!'
+  );
+  assert.equal(
+    getDefenseMultiplier('zhugeliang', false, false, 0.1, false, 'late_three_kingdoms', {
+      hasMengHuoRelic: true,
+    }),
+    Number((getScenarioFactionStats('zhugeliang', 'late_three_kingdoms').defenseMult + 0.15).toFixed(4))
   );
 
-  // 3) Never transfers if the mastery holder is later eliminated
+  // 3) Re-inherits when the current holder of [남만 등갑과 화유통] is eliminated
   const simayiEliminatesZhuge = createInitialCities('late_three_kingdoms');
   for (const id of ALL_CITY_IDS) {
     if (simayiEliminatesZhuge[id].owner === 'zhugeliang') {
       simayiEliminatesZhuge[id].owner = 'simayi';
     }
   }
-  const noTransfer = resolveMengHuoDefeatMastery(
+  const reInherited = resolveMengHuoDefeatMastery(
     'late_three_kingdoms',
     'simayi',
     'zhugeliang',
     simayiEliminatesZhuge,
     'zhugeliang'
   );
-  assert.equal(noTransfer.acquiredNow, false);
-  assert.equal(noTransfer.nextMasteryFaction, 'zhugeliang');
+  assert.equal(reInherited.acquiredNow, true);
+  assert.equal(reInherited.nextMasteryFaction, 'simayi');
+  assert.equal(reInherited.previousHolder, 'zhugeliang');
 
   // 4) Non-late_three_kingdoms scenario never grants [대화계]
   const wrongScenario = resolveMengHuoDefeatMastery(
@@ -2158,6 +2178,7 @@ test('if_chaos initializes 4 non-adjacent corner rebel factions, relic holders, 
   const initState = createInitialGameState('yellow_turban', 'playing', 'if_chaos');
   assert.equal(initState.redHareHalberdHolder, 'lubu');
   assert.equal(initState.imperialSealHolder, 'yuanshu');
+  assert.equal(initState.taipingTomeHolder, 'yellow_turban');
   assert.equal(initState.selectedCityId, 'ye');
   assert.equal(initState.ap, 2);
   assert.equal(initState.turnMaxAp, 2);
@@ -2478,6 +2499,433 @@ test('if_chaos Lu Zhi 3-AP AI prioritizes fire on adjacent >=75 rebel city (max 
   assert.equal(recruited.cities.luoyang.troops, LUZHI_CITY_TROOP_CAP);
   assert.equal(recruited.gained, 5);
 });
+
+test('Yuan Shao [명문] +5/city with +40 total cap distributes floor(40/count) and +1 remainder to lowest-troop cities', () => {
+  // 8 cities: every city receives exact +5 (= 40 total)
+  const eightCities = createInitialCities('anti_dongzhuo');
+  const ys8Ids: CityId[] = [
+    'beiping',
+    'ye',
+    'xiapi',
+    'xuchang',
+    'hefei',
+    'jianye',
+    'kuaiji',
+    'chaisang',
+  ];
+  for (const id of ALL_CITY_IDS) {
+    eightCities[id].owner = ys8Ids.includes(id) ? 'yuanshao' : 'neutral';
+    eightCities[id].troops = 50;
+  }
+  const res8 = distributeCappedCityBonus(eightCities, 'yuanshao', 5, 40);
+  assert.equal(res8.length, 8);
+  assert.equal(
+    res8.reduce((sum, e) => sum + e.amount, 0),
+    40
+  );
+  for (const id of ys8Ids) {
+    assert.equal(eightCities[id].troops, 55);
+  }
+
+  // 11 cities: floor(40 / 11) = 3, remainder 7 -> 7 lowest-troop cities get +4, 4 highest get +3 (= 40 total)
+  const elevenCities = createInitialCities('anti_dongzhuo');
+  const ys11Ids = ALL_CITY_IDS.slice(0, 11);
+  for (let i = 0; i < ALL_CITY_IDS.length; i += 1) {
+    const id = ALL_CITY_IDS[i];
+    if (i < 11) {
+      elevenCities[id].owner = 'yuanshao';
+      elevenCities[id].troops = 30 + i * 5; // strictly ascending
+    } else {
+      elevenCities[id].owner = 'neutral';
+      elevenCities[id].troops = 40;
+    }
+  }
+  const growth11 = applyEndOfRoundGrowth(elevenCities, 'anti_dongzhuo');
+  const ysEntries11 = growth11.yuanshaoCityBonuses.filter((e) => !e.isAbsorbed);
+  assert.equal(ysEntries11.length, 11);
+  assert.equal(
+    ysEntries11.reduce((sum, e) => sum + e.amount, 0),
+    40
+  );
+  for (let i = 0; i < 11; i += 1) {
+    const id = ys11Ids[i];
+    const capitalSupply = id === 'luoyang' ? 20 : 0;
+    const expectedBonus = i < 7 ? 4 : 3;
+    assert.equal(
+      growth11.cities[id].troops,
+      30 + i * 5 + capitalSupply + expectedBonus,
+      `City index ${i} (${id}) expected +${expectedBonus}`
+    );
+  }
+
+  // 15 cities: floor(40 / 15) = 2, remainder 10 -> total added by [명문] is exact 40
+  const fifteenCities = createInitialCities('warlords_195');
+  for (let i = 0; i < ALL_CITY_IDS.length; i += 1) {
+    const id = ALL_CITY_IDS[i];
+    fifteenCities[id].owner = 'yuanshao';
+    fifteenCities[id].troops = 100 - i;
+  }
+  const res15 = distributeCappedCityBonus(fifteenCities, 'yuanshao', 5, 40);
+  assert.equal(res15.length, 15);
+  assert.equal(
+    res15.reduce((sum, e) => sum + e.amount, 0),
+    40
+  );
+});
+
+test('Sima Yi [낭고] & absorbed [+낭고] 2-turn unbroken defense triggers 3 AP counter-offensive, resets on battle loss, and stacks with elimination +1 AP', () => {
+  assert.equal(hasWolfGlance('simayi', 'late_three_kingdoms'), true);
+  assert.equal(hasWolfGlance('zhugeliang', 'late_three_kingdoms'), false);
+  assert.equal(
+    hasWolfGlance('zhugeliang', 'late_three_kingdoms', { zhugeliang: ['simayi'] }),
+    true
+  );
+  // Excluded in if_chaos
+  assert.equal(hasWolfGlance('lubu', 'if_chaos', { lubu: ['simayi'] }), false);
+
+  let streak: Record<string, number> = {};
+  let lost: Record<string, boolean> = {};
+
+  // Turn 1 start does not advance streak
+  const t1 = advanceWolfGlanceTurn('simayi', 1, 'late_three_kingdoms', {}, streak, lost);
+  assert.equal(t1.triggered, false);
+  assert.equal(t1.streakAfter, 0);
+
+  // Turn 2 start after unbroken Turn 1 -> streak 1/2
+  const t2 = advanceWolfGlanceTurn('simayi', 2, 'late_three_kingdoms', {}, t1.unbrokenDefenseStreak, t1.lostCitySinceLastTurn);
+  assert.equal(t2.triggered, false);
+  assert.equal(t2.streakAfter, 1);
+
+  // Turn 3 start after unbroken Turn 2 -> streak hits 2/2 -> triggers 3 AP and resets streak to 0
+  const t3 = advanceWolfGlanceTurn('simayi', 3, 'late_three_kingdoms', {}, t2.unbrokenDefenseStreak, t2.lostCitySinceLastTurn);
+  assert.equal(t3.triggered, true);
+  assert.equal(t3.streakAfter, 0);
+
+  // Stacks with elimination nextTurnBonusAp (+1) -> 3 + 1 = 4 AP!
+  const apWithElim = resolveNextPlayerTurnAp(t3.triggered ? 3 : 2, 1, 0);
+  assert.equal(apWithElim.turnMaxAp, 4);
+  assert.equal(apWithElim.ap, 4);
+  assert.equal(apWithElim.victoryApBonusActive, true);
+
+  // AI Wolf-Glance gets 3 actions instead of 2
+  assert.equal(getAiMaxActions('simayi', false), 2);
+  assert.equal(getAiMaxActions('simayi', true), 3);
+
+  // Battle city loss immediately resets streak to 0 and blocks next turn increment
+  streak = { simayi: 1 };
+  lost = { simayi: false };
+  const afterLoss = recordWolfGlanceBattleLoss(streak, lost, 'simayi');
+  assert.equal(afterLoss.unbrokenDefenseStreak.simayi, 0);
+  assert.equal(afterLoss.lostCitySinceLastTurn.simayi, true);
+
+  const nextAfterLoss = advanceWolfGlanceTurn(
+    'simayi',
+    4,
+    'late_three_kingdoms',
+    {},
+    afterLoss.unbrokenDefenseStreak,
+    afterLoss.lostCitySinceLastTurn
+  );
+  assert.equal(nextAfterLoss.triggered, false);
+  assert.equal(nextAfterLoss.streakAfter, 0);
+  assert.equal(nextAfterLoss.lostCitySinceLastTurn.simayi, false);
+
+  // Absorbed [+낭고] on Shu/Zhuge Liang also triggers 2-turn unbroken 3 AP
+  const absorbedMap = { zhugeliang: ['simayi'] };
+  const zT2 = advanceWolfGlanceTurn('zhugeliang', 2, 'late_three_kingdoms', absorbedMap, {}, {});
+  assert.equal(zT2.streakAfter, 1);
+  const zT3 = advanceWolfGlanceTurn(
+    'zhugeliang',
+    3,
+    'late_three_kingdoms',
+    absorbedMap,
+    zT2.unbrokenDefenseStreak,
+    zT2.lostCitySinceLastTurn
+  );
+  assert.equal(zT3.triggered, true);
+});
+
+test('[태평요술서] normalizes <1.0 recruitMult to 1.0 (35 troops), adds 0 to >=1.0 lords, and re-inherits on holder elimination', () => {
+  // 190 Dong Zhuo: base recruitMult 0.85 (30) -> normalized to 1.0 (35) with Taiping Tome
+  assert.equal(getRecruitAmount('dongzhuo', 'anti_dongzhuo'), 30);
+  assert.equal(
+    getRecruitAmount('dongzhuo', 'anti_dongzhuo', { taipingTomeHolder: 'dongzhuo' }),
+    35
+  );
+  // 190 Yuan Shao (1.0 -> 35) & Sun Jian (1.0 -> 35) gain 0 extra from Taiping Tome
+  assert.equal(
+    getRecruitAmount('yuanshao', 'anti_dongzhuo', { taipingTomeHolder: 'yuanshao' }),
+    35
+  );
+  assert.equal(
+    getRecruitAmount('sunjian', 'anti_dongzhuo', { taipingTomeHolder: 'sunjian' }),
+    35
+  );
+
+  // if_chaos rebels (<1.0): Lu Bu (0.8 -> 28), Yuan Shu (0.85 -> 30), Meng Huo (0.85 -> 30) all normalize to 35
+  assert.equal(getRecruitAmount('lubu', 'if_chaos'), 28);
+  assert.equal(getRecruitAmount('lubu', 'if_chaos', { taipingTomeHolder: 'lubu' }), 35);
+  assert.equal(getRecruitAmount('yuanshu', 'if_chaos'), 30);
+  assert.equal(getRecruitAmount('yuanshu', 'if_chaos', { taipingTomeHolder: 'yuanshu' }), 35);
+  assert.equal(getRecruitAmount('menghuo', 'if_chaos'), 30);
+  assert.equal(getRecruitAmount('menghuo', 'if_chaos', { taipingTomeHolder: 'menghuo' }), 35);
+  // Yellow Turban (1.45 -> 51) unchanged
+  assert.equal(
+    getRecruitAmount('yellow_turban', 'if_chaos', { taipingTomeHolder: 'yellow_turban' }),
+    51
+  );
+
+  // Re-inheritance: Yellow Turban -> Dong Zhuo -> Sun Jian
+  const cities1 = createInitialCities('anti_dongzhuo');
+  for (const id of ALL_CITY_IDS) {
+    if (cities1[id].owner === 'yellow_turban') cities1[id].owner = 'dongzhuo';
+  }
+  const firstTransfer = resolveTaipingTomeInheritance('yellow_turban', 'dongzhuo', 'yellow_turban', cities1);
+  assert.equal(firstTransfer.transferred, true);
+  assert.equal(firstTransfer.nextHolder, 'dongzhuo');
+  assert.equal(firstTransfer.previousHolder, 'yellow_turban');
+
+  for (const id of ALL_CITY_IDS) {
+    if (cities1[id].owner === 'dongzhuo') cities1[id].owner = 'sunjian';
+  }
+  const secondTransfer = resolveTaipingTomeInheritance('dongzhuo', 'sunjian', 'dongzhuo', cities1);
+  assert.equal(secondTransfer.transferred, true);
+  assert.equal(secondTransfer.nextHolder, 'sunjian');
+  assert.equal(secondTransfer.previousHolder, 'dongzhuo');
+  assert.ok(formatTaipingTomeAiLog('sunjian', 'dongzhuo', 'anti_dongzhuo').includes('태평요술서'));
+});
+
+test('if_chaos Lu Zhi defeat [한실 대장군 병부] grants instant +15 troops to every conqueror city (including 15th-city unification score)', () => {
+  const cities = createInitialCities('if_chaos');
+  // Simulate 15th-city unification capture where Lu Bu just took Lu Zhi's final city (kuaiji)
+  for (const id of ALL_CITY_IDS) {
+    cities[id].owner = 'lubu';
+    cities[id].troops = 60;
+  }
+  const beforeTotal = countTotalTroops(cities, 'lubu');
+  assert.equal(beforeTotal, 900);
+
+  const surrender = resolveLuzhiDefeatSurrender('if_chaos', 'lubu', 'luzhi', cities, false);
+  assert.equal(surrender.triggered, true);
+  assert.equal(surrender.bonusPerCity, 15);
+  assert.equal(surrender.affectedCityIds.length, 15);
+
+  const afterTotal = countTotalTroops(surrender.cities, 'lubu');
+  assert.equal(afterTotal, 900 + 15 * 15); // +225 troops across all 15 cities!
+
+  const scoreBefore = calculateAchievementScore(12, beforeTotal, true);
+  const scoreAfter = calculateAchievementScore(12, afterTotal, true);
+  assert.equal(scoreAfter.totalScore - scoreBefore.totalScore, 225);
+
+  // Never triggers twice or in classic scenarios
+  const duplicate = resolveLuzhiDefeatSurrender('if_chaos', 'lubu', 'luzhi', surrender.cities, true);
+  assert.equal(duplicate.triggered, false);
+  const wrongScenario = resolveLuzhiDefeatSurrender('three_kingdoms', 'wei', 'luzhi', surrender.cities, false);
+  assert.equal(wrongScenario.triggered, false);
+  assert.ok(formatLuzhiDefeatSurrenderLog('lubu', 'lubu', 15).includes('+15명씩 즉시 편입'));
+});
+
+test('4 historical scenarios major warlord legacy absorption transfers all 10 traits, chains/deduplicates, excludes self & if_chaos, and defines all 15 relics', () => {
+  // All 15 relics exist with complete non-empty metadata and exact 5/2/4/4 categoryBadge taxonomy
+  assert.equal(Object.keys(RELIC_DEFINITIONS).length, 15);
+  assert.equal(MAJOR_LEGACY_FACTION_IDS.length, 10);
+  const allDefs = Object.values(RELIC_DEFINITIONS);
+  for (const relic of allDefs) {
+    assert.ok(relic.name.length > 0);
+    assert.ok(relic.categoryBadge.length > 0);
+    assert.ok(relic.flavorQuote.length > 0);
+    assert.ok(relic.effectSummary.length > 0);
+  }
+  assert.equal(
+    allDefs.filter((r) => r.categoryBadge === '📜 역사 보물 노획').length,
+    5
+  );
+  assert.equal(
+    allDefs.filter((r) => r.categoryBadge === '👑 명분 · 문벌 계승').length,
+    2
+  );
+  assert.equal(
+    allDefs.filter((r) => r.categoryBadge === '⚔️ 정예 군세 편입').length,
+    4
+  );
+  assert.equal(
+    allDefs.filter((r) => r.categoryBadge === '🔥 병략 · 비기 체득').length,
+    4
+  );
+
+  // Chain absorption in three_kingdoms: Wu eliminates Wei (gets 'wei'), then Shu eliminates Wu (gets 'wu' + 'wei')
+  const tkCities = createInitialCities('three_kingdoms');
+  for (const id of ALL_CITY_IDS) {
+    if (tkCities[id].owner === 'wei') tkCities[id].owner = 'wu';
+  }
+  const step1 = resolveMajorLegacyAbsorption('three_kingdoms', 'wu', 'wei', tkCities, {});
+  assert.equal(step1.absorbedNow, true);
+  assert.deepEqual(step1.newlyAcquired, ['wei']);
+  assert.deepEqual(step1.nextAbsorbedTraits.wu, ['wei']);
+
+  for (const id of ALL_CITY_IDS) {
+    if (tkCities[id].owner === 'wu') tkCities[id].owner = 'shu';
+  }
+  const step2 = resolveMajorLegacyAbsorption(
+    'three_kingdoms',
+    'shu',
+    'wu',
+    tkCities,
+    step1.nextAbsorbedTraits
+  );
+  assert.equal(step2.absorbedNow, true);
+  assert.deepEqual(step2.newlyAcquired, ['wu', 'wei']);
+  assert.deepEqual(step2.nextAbsorbedTraits.shu, ['wu', 'wei']);
+  assert.ok(
+    formatLegacyAbsorptionLog('shu', 'wu', step2.newlyAcquired, 'three_kingdoms', 'shu').includes(
+      '「강동 수군과 화공 선단」·「맹덕신서」'
+    )
+  );
+
+  // Self-ID exclusion & deduplication
+  assert.equal(hasAbsorbedTrait('shu', 'shu', 'three_kingdoms', { shu: ['shu'] }), false);
+
+  // Excluded in if_chaos
+  const chaosCities = createInitialCities('if_chaos');
+  chaosCities.changan.owner = 'yellow_turban';
+  chaosCities.hanzhong.owner = 'yellow_turban';
+  const chaosNoLegacy = resolveMajorLegacyAbsorption('if_chaos', 'yellow_turban', 'lubu', chaosCities, {});
+  assert.equal(chaosNoLegacy.absorbedNow, false);
+  assert.deepEqual(chaosNoLegacy.newlyAcquired, []);
+
+  // Verify all 10 absorbed trait mechanical effects:
+  // 1) [+명문] yuanshao: +4/city capped at +32
+  const dzWithYs = createInitialCities('anti_dongzhuo');
+  for (let i = 0; i < 10; i += 1) {
+    dzWithYs[ALL_CITY_IDS[i]].owner = 'dongzhuo';
+    dzWithYs[ALL_CITY_IDS[i]].troops = 50;
+  }
+  for (let i = 10; i < 15; i += 1) {
+    dzWithYs[ALL_CITY_IDS[i]].owner = 'sunjian';
+  }
+  const dzGrowth = applyEndOfRoundGrowth(dzWithYs, 'anti_dongzhuo', null, {
+    dongzhuo: ['yuanshao'],
+  });
+  const absorbedBonuses = dzGrowth.yuanshaoCityBonuses.filter(
+    (e) => e.owner === 'dongzhuo' && e.isAbsorbed
+  );
+  assert.equal(absorbedBonuses.length, 10);
+  assert.equal(
+    absorbedBonuses.reduce((s, e) => s + e.amount, 0),
+    32
+  );
+
+  // 2) [+폭정] dongzhuo: +10% attack & +10 plunder on capture
+  assert.equal(
+    getAttackMultiplier('sunjian', {
+      scenarioId: 'anti_dongzhuo',
+      absorbedTraits: { sunjian: ['dongzhuo'] },
+    }),
+    1.25
+  );
+  const sjPlunderCities = createInitialCities('anti_dongzhuo');
+  sjPlunderCities.changsha.owner = 'sunjian';
+  sjPlunderCities.changsha.troops = 120;
+  sjPlunderCities.jiangling.owner = 'yuanshao';
+  sjPlunderCities.jiangling.troops = 20;
+  const sjCapture = executeMarchOrTransport(
+    sjPlunderCities,
+    'changsha',
+    'jiangling',
+    0.8,
+    () => 0.5,
+    {
+      scenarioId: 'anti_dongzhuo',
+      absorbedTraits: { sunjian: ['dongzhuo'] },
+    }
+  );
+  assert.ok(sjCapture?.battle?.attackerWon);
+  assert.equal(sjCapture.battle.plunderBonus, 10);
+
+  // 3) [+맹호] sunjian: +10% attack & minimum garrison 1
+  assert.equal(
+    getAttackMultiplier('yuanshao', {
+      scenarioId: 'anti_dongzhuo',
+      absorbedTraits: { yuanshao: ['sunjian'] },
+    }),
+    1.1
+  );
+  assert.equal(
+    getMinGarrisonTroops('yuanshao', 'anti_dongzhuo', { yuanshao: ['sunjian'] }),
+    1
+  );
+  assert.equal(
+    getSendTroops(5, 0.8, 'yuanshao', 'anti_dongzhuo', { yuanshao: ['sunjian'] }),
+    4
+  );
+
+  // 4) [+패도] wei (+10% atk) & 5) [+강습] sunce (+15% atk)
+  assert.equal(
+    getAttackMultiplier('shu', {
+      scenarioId: 'three_kingdoms',
+      absorbedTraits: { shu: ['wei'] },
+    }),
+    1.1
+  );
+  assert.equal(
+    getAttackMultiplier('wei', {
+      scenarioId: 'warlords_195',
+      absorbedTraits: { wei: ['sunce'] },
+    }),
+    1.3
+  );
+
+  // 6) [+인덕] shu (+20% recruit: Wei 1.0 -> 1.2 => 42 troops)
+  assert.equal(
+    getRecruitAmount('wei', 'three_kingdoms', { absorbedTraits: { wei: ['shu'] } }),
+    42
+  );
+
+  // 7) [+화공] wu (+10% defense & 1st fire 0 AP)
+  assert.equal(
+    getDefenseMultiplier('shu', false, false, 0.1, false, 'three_kingdoms', {
+      absorbedTraits: { shu: ['wu'] },
+    }),
+    1.1
+  );
+  assert.equal(getFireApCost('shu', 0, 'three_kingdoms', { shu: ['wu'] }), 0);
+  assert.equal(getFireApCost('shu', 1, 'three_kingdoms', { shu: ['wu'] }), 1);
+  assert.equal(canUseFireAttack('shu', 0, 0, 1, 'three_kingdoms', { shu: ['wu'] }), true);
+
+  // 8) [+북벌] zhugeliang (1st friendly transport 0 AP)
+  assert.equal(
+    getTransportApCost('simayi', false, 'late_three_kingdoms', { simayi: ['zhugeliang'] }),
+    0
+  );
+  assert.equal(
+    getTransportApCost('simayi', true, 'late_three_kingdoms', { simayi: ['zhugeliang'] }),
+    1
+  );
+  const ltkCities = createInitialCities('late_three_kingdoms');
+  assert.equal(
+    canUseFreeTransport('simayi', false, ltkCities, 'luoyang', 'late_three_kingdoms', {
+      simayi: ['zhugeliang'],
+    }),
+    true
+  );
+
+  // 9) [+낭고] simayi (+10% defense) & 10) [+화계] luxun (+20% atk vs fired city this turn)
+  assert.equal(
+    getDefenseMultiplier('zhugeliang', false, false, 0.1, false, 'late_three_kingdoms', {
+      absorbedTraits: { zhugeliang: ['simayi'] },
+    }),
+    1.1
+  );
+  assert.equal(
+    getAttackMultiplier('zhugeliang', {
+      scenarioId: 'late_three_kingdoms',
+      targetFiredThisTurn: true,
+      absorbedTraits: { zhugeliang: ['luxun'] },
+    }),
+    1.3
+  );
+});
+
 
 
 
