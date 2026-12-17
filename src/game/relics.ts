@@ -283,6 +283,70 @@ export function getRelicDefinition(relicId: RelicId): RelicDefinition {
   return RELIC_DEFINITIONS[relicId];
 }
 
+export const RELIC_SHEET_URL = '/relics-sheet.jpg';
+export const RELIC_SHEET_WIDTH = 1600;
+export const RELIC_SHEET_HEIGHT = 900;
+export const RELIC_SHEET_COLS = 5;
+export const RELIC_SHEET_ROWS = 3;
+
+export interface RelicSheetCrop {
+  col: 0 | 1 | 2 | 3 | 4;
+  row: 0 | 1 | 2;
+  /** Measured artwork center X in 1600×900 pixel coordinates */
+  cx: number;
+  /** Measured artwork center Y in 1600×900 pixel coordinates */
+  cy: number;
+  /** Square crop window edge length in 1600×900 pixel space (preserves exact 1:1 pixel aspect ratio) */
+  cropSize: number;
+  /** Antique seal fallback glyph if image asset fails to load */
+  fallbackGlyph: string;
+}
+
+/**
+ * 5열 × 3행 (1600×900, 16:9) public/relics-sheet.jpg 15종 유산·보물 정밀 피사체 중심 크롭 좌표
+ * 각 칸(320×300, 16:15) 안의 실제 일러스트 외곽 바운딩 박스를 측정하여 정사각형(1:1) 액자에
+ * 비율 왜곡이나 인접 칸 침범 없이 정중앙 렌더링되도록 튜닝된 좌표입니다.
+ */
+export const RELIC_SHEET_CROPS: Record<RelicId, RelicSheetCrop> = {
+  // 1행 (row 0, 좌 → 우: col 0~4)
+  lubu: { col: 0, row: 0, cx: 188, cy: 165, cropSize: 288, fallbackGlyph: '戟' },
+  yuanshu: { col: 1, row: 0, cx: 490, cy: 168, cropSize: 270, fallbackGlyph: '璽' },
+  yellow_turban: { col: 2, row: 0, cx: 799, cy: 162, cropSize: 292, fallbackGlyph: '書' },
+  menghuo: { col: 3, row: 0, cx: 1112, cy: 166, cropSize: 264, fallbackGlyph: '甲' },
+  luzhi: { col: 4, row: 0, cx: 1421, cy: 166, cropSize: 266, fallbackGlyph: '禁' },
+
+  // 2행 (row 1, 좌 → 우: col 0~4)
+  yuanshao: { col: 0, row: 1, cx: 178, cy: 450, cropSize: 270, fallbackGlyph: '閥' },
+  dongzhuo: { col: 1, row: 1, cx: 489, cy: 454, cropSize: 276, fallbackGlyph: '騎' },
+  sunjian: { col: 2, row: 1, cx: 799, cy: 452, cropSize: 274, fallbackGlyph: '虎' },
+  wei: { col: 3, row: 1, cx: 1111, cy: 452, cropSize: 248, fallbackGlyph: '略' },
+  sunce: { col: 4, row: 1, cx: 1420, cy: 453, cropSize: 268, fallbackGlyph: '襲' },
+
+  // 3행 (row 2, 좌 → 우: col 0~4)
+  shu: { col: 0, row: 2, cx: 182, cy: 739, cropSize: 254, fallbackGlyph: '漢' },
+  wu: { col: 1, row: 2, cx: 487, cy: 742, cropSize: 282, fallbackGlyph: '艦' },
+  zhugeliang: { col: 2, row: 2, cx: 801, cy: 741, cropSize: 274, fallbackGlyph: '牛' },
+  simayi: { col: 3, row: 2, cx: 1113, cy: 742, cropSize: 262, fallbackGlyph: '狼' },
+  luxun: { col: 4, row: 2, cx: 1423, cy: 739, cropSize: 264, fallbackGlyph: '火' },
+};
+
+export interface RelicCropMetrics {
+  widthPct: number;
+  heightPct: number;
+  leftPct: number;
+  topPct: number;
+}
+
+export function computeRelicCropMetrics(relicId: RelicId): RelicCropMetrics {
+  const crop = RELIC_SHEET_CROPS[relicId];
+  return {
+    widthPct: (RELIC_SHEET_WIDTH / crop.cropSize) * 100,
+    heightPct: (RELIC_SHEET_HEIGHT / crop.cropSize) * 100,
+    leftPct: (0.5 - crop.cx / crop.cropSize) * 100,
+    topPct: (0.5 - crop.cy / crop.cropSize) * 100,
+  };
+}
+
 export function formatLegacyAbsorptionLog(
   conquerorFaction: FactionId,
   defeatedFaction: FactionId,

@@ -74,7 +74,7 @@ import {
   type LordReactionTrigger,
   type PortraitEmotion,
 } from './game/portraits';
-import { formatLegacyAbsorptionLog, type RelicId } from './game/relics';
+import { RELIC_DEFINITIONS, formatLegacyAbsorptionLog, type RelicId } from './game/relics';
 import { getScenarioConfig, normalizeScenarioId } from './game/scenarios';
 import { sound } from './game/sound';
 import { hasUnreadUpdates, markUpdatesSeen } from './game/updates';
@@ -145,6 +145,19 @@ function createBootGameState(): GameState {
         }
       : {}),
   };
+
+  if (phase === 'playing' && params.get('relics')) {
+    const validRelicIds = (params.get('relics') ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s): s is RelicId => s in RELIC_DEFINITIONS);
+    if (validRelicIds.length > 0) {
+      return {
+        ...baseState,
+        pendingRelics: validRelicIds,
+      };
+    }
+  }
 
   if (phase === 'playing' && params.get('nearwin') === '1') {
     const rawLastOwner = params.get('lastowner') as FactionId | null;

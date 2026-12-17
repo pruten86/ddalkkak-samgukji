@@ -494,6 +494,21 @@
   animation: battleCutInSlide 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes relicFramePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.relic-frame-pop {
+  animation: relicFramePop 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 .lubu-lightning-pulse {
   animation: lubuLightningPulse 2.2s ease-in-out infinite;
 }
@@ -531,6 +546,7 @@
   .portrait-ring-appear,
   .portrait-badge-pop,
   .battle-cutin-enter,
+  .relic-frame-pop,
   .lubu-lightning-pulse {
     animation: none !important;
   }

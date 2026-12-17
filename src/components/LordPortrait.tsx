@@ -15,7 +15,7 @@ import {
 } from '../game/portraits';
 import type { FactionId, ScenarioId } from '../game/types';
 
-export type PortraitSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+export type PortraitSize = '2xs' | 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
 interface LordPortraitProps {
   faction: FactionId;
@@ -27,6 +27,7 @@ interface LordPortraitProps {
 }
 
 const SIZE_CLASSES: Record<PortraitSize, string> = {
+  '2xs': 'h-[30px] w-[30px] sm:h-8 sm:w-8',
   xs: 'h-9 w-9',
   sm: 'h-11 w-11',
   md: 'h-14 w-14',
@@ -35,6 +36,7 @@ const SIZE_CLASSES: Record<PortraitSize, string> = {
 };
 
 const SEAL_FONT_CLASSES: Record<PortraitSize, string> = {
+  '2xs': 'text-[14px]',
   xs: 'text-[17px]',
   sm: 'text-[21px]',
   md: 'text-[26px]',
@@ -43,6 +45,7 @@ const SEAL_FONT_CLASSES: Record<PortraitSize, string> = {
 };
 
 const BADGE_SIZE_CLASSES: Record<PortraitSize, string> = {
+  '2xs': 'h-3.5 w-3.5 text-[9px] -top-0.5 -right-0.5',
   xs: 'h-4 w-4 text-[10px] -top-1 -right-1',
   sm: 'h-5 w-5 text-[11px] -top-1 -right-1',
   md: 'h-6 w-6 text-xs -top-1 -right-1',

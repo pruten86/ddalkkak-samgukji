@@ -71,9 +71,11 @@ export function RelicAcquireModal({
                 data-testid={`relic-acquire-card-${relicId}`}
                 className="rounded-lg border border-[#d5bf93] bg-[#fdf8ec] p-3.5 shadow-sm sm:p-4"
               >
-                {/* Top: Large >=96x96 Custom SVG Illustration + Title */}
-                <div className="flex flex-col items-center gap-3 text-center sm:flex-row sm:text-left">
-                  <RelicIllustration relicId={relicId} scenarioId={scenarioId} />
+                {/* Top: High-res Relic Sheet Illustration Frame (104px mobile / 120px desktop) + Title */}
+                <div className="flex flex-col items-center gap-3.5 text-center sm:flex-row sm:gap-4 sm:text-left">
+                  <div className="pt-0.5 pr-1.5 pb-1.5 sm:pt-0">
+                    <RelicIllustration relicId={relicId} scenarioId={scenarioId} />
+                  </div>
                   <div className="min-w-0 flex-1">
                     <p
                       className="text-xs font-bold"
