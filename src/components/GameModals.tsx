@@ -15,6 +15,18 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ACHIEVEMENT_TITLES,
+  EQUIPPED_TITLE_STORAGE_KEY,
+  evaluateMatchVictoryTitles,
+  getEquippedTitleId,
+  getLastHofNickname,
+  loadCodexState,
+  recordVictoryAchievements,
+  saveEquippedTitleId,
+  type AchievementTitleId,
+  type CodexState,
+} from '../game/codex';
+import {
   FACTIONS,
   VICTORY_RANK_GUIDE_TEXT,
   VICTORY_RANK_STYLES,
@@ -24,6 +36,7 @@ import {
 } from '../game/data';
 import { calculateAchievementScore, calculateVictoryRank } from '../game/engine';
 import { AMBUSH_TAUNT_LINES, PORTRAIT_CROPS } from '../game/portraits';
+import { RELIC_DEFINITIONS, type RelicId } from '../game/relics';
 import { DEFAULT_SCENARIO_ID, getScenarioConfig } from '../game/scenarios';
 import { sound } from '../game/sound';
 import { LATEST_UPDATE_VERSION, UPDATE_NOTES } from '../game/updates';
@@ -42,12 +55,15 @@ import {
   generateCertificatePreviewAsset,
   isInAppBrowser,
   preloadPortraitSheet,
+  preloadRelicSheet,
+  sanitizeCertificateRelics,
   shareCertificateFile,
   shareCertificateRecord,
   type CertificateData,
   type CertificatePreviewAsset,
 } from '../utils/certificate';
 import { LordPortrait } from './LordPortrait';
+import { RelicMiniIcon } from './RelicIllustration';
 
 interface EventModalProps {
   event: GameEventModalData;
@@ -338,6 +354,8 @@ interface SettlementModalProps {
   lubuSpawned: boolean;
   lubuDefeated: boolean;
   stats: GameStats;
+  acquiredRelics?: readonly RelicId[];
+  citiesLost?: number;
   hasRegisteredHof: boolean;
   onRegisteredHof: (entry: HallOfFameEntry) => void;
   onOpenHallOfFame: () => void;
@@ -355,6 +373,8 @@ export function SettlementModal({
   lubuSpawned,
   lubuDefeated,
   stats,
+  acquiredRelics = [],
+  citiesLost = 0,
   hasRegisteredHof,
   onRegisteredHof,
   onOpenHallOfFame,
@@ -378,8 +398,23 @@ export function SettlementModal({
   const playerPalette = getScenarioFactionColor(playerFaction, scenarioId);
   const playerStats = getScenarioFactionStats(playerFaction, scenarioId);
   const isBrightGoldPlayer = playerFaction === 'yellow_turban' && scenarioId === 'if_chaos';
+  const uniqueRelics = sanitizeCertificateRelics(acquiredRelics);
+  const matchDirectTitles = isVictory
+    ? evaluateMatchVictoryTitles({
+        scenarioId,
+        turn,
+        rank: rankInfo.rank,
+        firesUsed: stats.firesUsed,
+        citiesLost,
+        lubuDefeated,
+      })
+    : [];
 
-  const [nickname, setNickname] = useState('');
+  const [nickname, setNickname] = useState<string>(() => getLastHofNickname());
+  const [codexState, setCodexState] = useState<CodexState>(() => loadCodexState());
+  const [selectedTitleId, setSelectedTitleId] = useState<AchievementTitleId | null>(() =>
+    getEquippedTitleId()
+  );
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [savingImg, setSavingImg] = useState(false);
@@ -390,7 +425,61 @@ export function SettlementModal({
 
   useEffect(() => {
     void preloadPortraitSheet(PORTRAIT_CROPS[playerFaction].imageUrl);
-  }, [playerFaction]);
+    if (isVictory) {
+      void preloadRelicSheet();
+    }
+  }, [isVictory, playerFaction]);
+
+  useEffect(() => {
+    if (!isVictory) return;
+    const updated = recordVictoryAchievements({
+      scenarioId,
+      turn,
+      rank: rankInfo.rank,
+      firesUsed: stats.firesUsed,
+      citiesLost,
+      lubuDefeated,
+    });
+    setCodexState(updated.state);
+    setSelectedTitleId((prev) => {
+      if (prev && updated.state.unlockedTitles.includes(prev)) {
+        return prev;
+      }
+      const saved = getEquippedTitleId();
+      if (saved && updated.state.unlockedTitles.includes(saved)) {
+        return saved;
+      }
+      let hasExplicitPref = false;
+      try {
+        hasExplicitPref =
+          typeof window !== 'undefined' &&
+          window.localStorage.getItem(EQUIPPED_TITLE_STORAGE_KEY) !== null;
+      } catch {
+        hasExplicitPref = false;
+      }
+      if (!hasExplicitPref && updated.matchEarnedTitles.length > 0) {
+        return saveEquippedTitleId(updated.matchEarnedTitles[0]);
+      }
+      return null;
+    });
+  }, [citiesLost, isVictory, lubuDefeated, rankInfo.rank, scenarioId, stats.firesUsed, turn]);
+
+  const verifiedSelectedTitleDef =
+    selectedTitleId && codexState.unlockedTitles.includes(selectedTitleId)
+      ? ACHIEVEMENT_TITLES[selectedTitleId]
+      : null;
+  const certificateSealDef =
+    verifiedSelectedTitleDef ??
+    (matchDirectTitles[0] ? ACHIEVEMENT_TITLES[matchDirectTitles[0]] : null);
+
+  const handleSelectTitleChip = (nextId: AchievementTitleId | null) => {
+    sound.playClick();
+    if (nextId !== null && !codexState.unlockedTitles.includes(nextId)) {
+      return;
+    }
+    const saved = saveEquippedTitleId(nextId);
+    setSelectedTitleId(saved);
+  };
 
   const buildCertificateData = (): CertificateData => ({
     scenarioId,
@@ -408,6 +497,8 @@ export function SettlementModal({
     totalTroops,
     lubuSpawned,
     lubuDefeated,
+    acquiredRelics: uniqueRelics,
+    titleBadge: certificateSealDef ? certificateSealDef.label : null,
   });
 
   const handleSubmitHof = async (e: FormEvent) => {
@@ -432,6 +523,7 @@ export function SettlementModal({
         turns: turn,
         lubu_defeated: lubuDefeated,
         score: scoreInfo.totalScore,
+        title_badge: verifiedSelectedTitleDef ? verifiedSelectedTitleDef.label : null,
       });
       onRegisteredHof(entry);
     } catch (err) {
@@ -451,7 +543,10 @@ export function SettlementModal({
     try {
       const certData = buildCertificateData();
       if (isInAppBrowser()) {
-        await preloadPortraitSheet(PORTRAIT_CROPS[playerFaction].imageUrl);
+        await Promise.all([
+          preloadPortraitSheet(PORTRAIT_CROPS[playerFaction].imageUrl),
+          preloadRelicSheet(),
+        ]);
         const preview = generateCertificatePreviewAsset(certData);
         setCertPreview(preview);
         return;
@@ -625,9 +720,36 @@ export function SettlementModal({
           </div>
         )}
 
-        {/* Final Achievement Score Banner on Victory */}
+        {/* Unification Certificate 2.0 Card (Score + Seal + High-Res Relic Mini Icons) */}
         {isVictory && (
-          <div className="mb-4 rounded-md border border-[#cbb07b] bg-[#f4e7c6] px-3.5 py-3">
+          <div
+            data-testid="settlement-certificate-v2"
+            className="mb-4 rounded-md border-2 border-[#c4a262] bg-gradient-to-b from-[#fbf3df] to-[#f1e2be] px-3.5 py-3 shadow-xs"
+          >
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 border-b border-[#dcc79b] pb-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[3px] bg-[#9e2a22] font-display text-[11px] font-black text-[#faf3e3]">
+                  統
+                </span>
+                <span className="truncate text-[11px] font-extrabold tracking-wide text-[#6b501d]">
+                  천하통일 인증서 · {scenario.name}
+                </span>
+              </div>
+              {certificateSealDef && (
+                <span
+                  data-testid="settlement-cert-title-seal"
+                  className="inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 font-display text-[10.5px] font-black leading-none shadow-2xs whitespace-nowrap"
+                  style={{
+                    backgroundColor: certificateSealDef.sealBg,
+                    borderColor: certificateSealDef.sealBorder,
+                    color: certificateSealDef.sealText,
+                  }}
+                >
+                  {certificateSealDef.label}
+                </span>
+              )}
+            </div>
+
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-xs font-bold text-[#6b501d]">최종 업적 점수</span>
               <span
@@ -643,6 +765,29 @@ export function SettlementModal({
               {scoreInfo.lubuBonus.toLocaleString('ko-KR')} + 잔여 병력{' '}
               {scoreInfo.troopBonus.toLocaleString('ko-KR')}
             </p>
+
+            {uniqueRelics.length > 0 && (
+              <div
+                data-testid="settlement-cert-relics"
+                className="mt-2.5 border-t border-[#dcc79b] pt-2"
+              >
+                <div className="mb-1.5 flex items-center justify-between gap-1">
+                  <span className="text-[11px] font-bold text-[#6b501d]">
+                    노획 · 계승 전리품 ({uniqueRelics.length}종)
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {uniqueRelics.map((relicId) => (
+                    <RelicMiniIcon
+                      key={relicId}
+                      relicId={relicId}
+                      sizePx={32}
+                      title={`${RELIC_DEFINITIONS[relicId].name} (${RELIC_DEFINITIONS[relicId].shortBadge})`}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -701,7 +846,61 @@ export function SettlementModal({
                 </button>
               </div>
             ) : (
-              <form onSubmit={(e) => void handleSubmitHof(e)} className="space-y-2">
+              <form onSubmit={(e) => void handleSubmitHof(e)} className="space-y-2.5">
+                {codexState.unlockedTitles.length > 0 && (
+                  <div data-testid="settlement-title-equip-group">
+                    <span className="mb-1.5 block text-[11px] font-bold text-[#5a4933]">
+                      칭호 인장 장착 (인증서 &amp; 2027 시즌 명예의 전당)
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTitleChip(null)}
+                        aria-pressed={selectedTitleId === null}
+                        data-testid="chip-title-none"
+                        className={`min-h-[28px] rounded border px-2 py-0.5 text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          selectedTitleId === null
+                            ? 'border-[#231f1a] bg-[#2c251d] text-[#faf4e6]'
+                            : 'border-[#c8b694] bg-[#fbf5e7] text-[#594a37] hover:bg-[#efe3c8]'
+                        }`}
+                      >
+                        미장착
+                      </button>
+                      {codexState.unlockedTitles.map((tid) => {
+                        const tdef = ACHIEVEMENT_TITLES[tid];
+                        const active = selectedTitleId === tid;
+                        return (
+                          <button
+                            key={tid}
+                            type="button"
+                            onClick={() => handleSelectTitleChip(tid)}
+                            aria-pressed={active}
+                            data-testid={`chip-title-${tid}`}
+                            className={`min-h-[28px] rounded border px-2 py-0.5 font-display text-[11px] font-black transition-all whitespace-nowrap ${
+                              active ? 'ring-2 ring-[#231f1a]/80 shadow-xs' : 'opacity-85 hover:opacity-100'
+                            }`}
+                            style={
+                              active
+                                ? {
+                                    backgroundColor: tdef.sealBg,
+                                    borderColor: tdef.sealBorder,
+                                    color: tdef.sealText,
+                                  }
+                                : {
+                                    backgroundColor: '#fbf5e7',
+                                    borderColor: '#c8b694',
+                                    color: '#34291d',
+                                  }
+                            }
+                          >
+                            {tdef.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <label
                   htmlFor="hof-nickname-input"
                   className="block text-xs font-bold text-[#3a3024]"
@@ -953,7 +1152,7 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
                 <strong>징병 (1 AP)</strong>: 선택한 아군 성지에 기본 병력 +35 충원 (세력별 증감 적용).
               </li>
               <li>
-                <strong>출진 / 수송 (1 AP)</strong>: 인접 성지로 병력의 50% / 80% / 95%를 파병 (기본 최소 5명 잔류, 손견은 1명 잔류 · 제갈량은 턴당 첫 아군 수송 0 AP).
+                <strong>출진 / 수송 (1 AP)</strong>: 인접 성지로 병력의 50% / 80% / 95%를 파병 (기본 최소 5명 잔류 · 손견 <strong>[맹호]</strong>는 최소 1명 잔류 및 함락 시 공격 손실 40% 경감 · 손책 <strong>[강습]</strong>은 기본 행동력 2 · 성지 함락 시 AP 소모 없이 무한 연격, 연격 중 공격 실패·징병·수송·화공 시 즉시 턴 종료 · 제갈량은 턴당 첫 아군 수송 0 AP).
               </li>
               <li>
                 <strong>화공 계략 (턴당 1회)</strong>: 인접 적 성지에 화공을 펼쳐 병력을
@@ -991,10 +1190,6 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
               {scenario.majorFactions.map((fid) => {
                 const palette = getScenarioFactionColor(fid, scenarioId);
                 const stats = getScenarioFactionStats(fid, scenarioId);
-                const detailedSummary =
-                  fid === 'sunjian'
-                    ? '공격 +15% (중립 지역 성지 공격 시 +25%) · 출진 시 최소 잔류 1명'
-                    : stats.traitSummary;
                 const labelColor =
                   fid === 'yellow_turban' ? palette.darkColor : palette.color;
                 return (
@@ -1002,7 +1197,7 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
                     <strong style={{ color: labelColor }}>
                       {getScenarioFactionLabel(fid, scenarioId)}
                     </strong>{' '}
-                    — [{stats.traitName}] {detailedSummary}
+                    — [{stats.traitName}] {stats.traitSummary}
                   </li>
                 );
               })}
@@ -1094,7 +1289,7 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
           </section>
 
           <section>
-            <h3 className="font-display font-bold text-[#1f1a14]">천하통일 등급 및 점수 기준</h3>
+            <h3 className="font-display font-bold text-[#1f1a14]">천하통일 등급 · 점수 및 명예의 전당 시즌</h3>
             <p className="mt-1 text-xs leading-relaxed text-[#594b3a]">
               15개 성지 모두 점령 시: ~15턴 <strong>SS</strong> · 16~20턴 <strong>S</strong> ·
               21~25턴 <strong>A</strong> · 26~30턴 <strong>B</strong> · 31~35턴{' '}
@@ -1103,6 +1298,9 @@ export function RulesModal({ scenarioId = DEFAULT_SCENARIO_ID, onClose }: RulesM
             <p className="mt-1 text-xs text-[#594b3a]">
               업적 점수: 기본점수(최대 10,000, 턴당 -150, 최소 500) + {scenario.ambushDefeatLabel}
               (1,500) + 잔여 병력(최대 1,500)
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-[#594b3a]">
+              명예의 전당은 <strong>[2026 연말 결산]</strong> 아카이브와 <strong>[2027 시즌]</strong>(KST 2027.01.01 00:00 자동 전환)으로 운영되며, 동일 닉네임(공백 무시)은 최고 점수 대표 1건이 순위에 등재되고 <strong>외 N건 펼치기</strong>로 추가 통일 기록을 열람할 수 있습니다.
             </p>
           </section>
         </div>

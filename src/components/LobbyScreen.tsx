@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ArrowLeft, Bell, Trophy, Volume2 } from 'lucide-react';
+import { ArrowLeft, Bell, BookMarked, Trophy, Volume2 } from 'lucide-react';
 import {
   FACTIONS,
   VICTORY_RANK_GUIDE_TEXT,
@@ -25,6 +25,7 @@ interface LobbyScreenProps {
   onStart: () => void;
   onBackToSplash: () => void;
   onOpenHallOfFame: () => void;
+  onOpenCodex?: () => void;
   hasUnreadUpdate?: boolean;
   onOpenUpdates?: () => void;
 }
@@ -58,6 +59,7 @@ export function LobbyScreen({
   onStart,
   onBackToSplash,
   onOpenHallOfFame,
+  onOpenCodex,
   hasUnreadUpdate = false,
   onOpenUpdates,
 }: LobbyScreenProps) {
@@ -82,7 +84,7 @@ export function LobbyScreen({
       </div>
 
       {/* Top Navigation Bar with ← 타이틀로 */}
-      <div className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-5 pt-5 sm:px-10 lg:px-14">
+      <div className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-5 pt-5 sm:px-10 lg:px-14">
         <button
           type="button"
           onClick={onBackToSplash}
@@ -93,15 +95,28 @@ export function LobbyScreen({
           <span>타이틀로</span>
         </button>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-2.5">
           <span
             data-testid="lobby-top-capital-hint"
-            className="hidden text-xs font-medium text-[#6a5b47] md:inline"
+            className="hidden text-xs font-medium text-[#6a5b47] lg:inline"
           >
             {isMultiCapital
               ? '삼국 수도 성도·허창·건업 점령 시 매 턴 +15 병력 · 수성 +10%'
               : '황성 낙양 점령 시 매 턴 +20 병력 · 방어 +10%'}
           </span>
+
+          {onOpenCodex && (
+            <button
+              type="button"
+              onClick={onOpenCodex}
+              data-testid="btn-lobby-codex"
+              aria-label="삼국 도감 보기"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#c6b391] bg-[#faf4e6]/95 px-3 py-2 text-xs font-bold text-[#3a3025] shadow-xs transition-colors hover:bg-[#efe4cc] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap sm:px-3.5"
+            >
+              <BookMarked className="h-3.5 w-3.5 shrink-0 text-[#7c2d12]" aria-hidden="true" />
+              <span>삼국 도감</span>
+            </button>
+          )}
 
           {onOpenUpdates && (
             <button
@@ -109,7 +124,7 @@ export function LobbyScreen({
               onClick={onOpenUpdates}
               data-testid="btn-lobby-updates"
               aria-label={`업데이트 소식 ${LATEST_UPDATE_VERSION} 보기`}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#c6b391] bg-[#faf4e6]/95 px-3.5 py-2 text-xs font-bold text-[#3a3025] shadow-xs transition-colors hover:bg-[#efe4cc] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#c6b391] bg-[#faf4e6]/95 px-3 py-2 text-xs font-bold text-[#3a3025] shadow-xs transition-colors hover:bg-[#efe4cc] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] whitespace-nowrap sm:px-3.5"
             >
               <Bell className="h-3.5 w-3.5 shrink-0 text-[#9e2a22]" aria-hidden="true" />
               <span>업데이트 소식</span>

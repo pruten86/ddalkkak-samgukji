@@ -1,3 +1,4 @@
+import { getAchievementTitleByLabelOrId } from '../game/codex';
 import {
   FACTIONS,
   VICTORY_RANK_STYLES,
@@ -9,6 +10,14 @@ import {
   PORTRAIT_SEALS,
   PORTRAIT_SHEET_URL,
 } from '../game/portraits';
+import {
+  RELIC_DEFINITIONS,
+  RELIC_SHEET_CROPS,
+  RELIC_SHEET_HEIGHT,
+  RELIC_SHEET_URL,
+  RELIC_SHEET_WIDTH,
+  type RelicId,
+} from '../game/relics';
 import { getScenarioConfig, normalizeScenarioId } from '../game/scenarios';
 import type { PlayableFactionId, ScenarioId, VictoryRank } from '../game/types';
 
@@ -31,6 +40,8 @@ export interface CertificateData {
   totalTroops: number;
   lubuSpawned: boolean;
   lubuDefeated: boolean;
+  acquiredRelics?: readonly RelicId[];
+  titleBadge?: string | null;
 }
 
 export function resolveDisplayNickname(raw: string): string {
@@ -47,8 +58,53 @@ export function getCertificateFilename(rawNickname: string): string {
   return `딸깍삼국지_결산_${safe || '무명영웅'}.png`;
 }
 
+export function sanitizeCertificateRelics(
+  relicIds?: readonly RelicId[] | null
+): RelicId[] {
+  if (!Array.isArray(relicIds) || relicIds.length === 0) return [];
+  const seen = new Set<RelicId>();
+  const out: RelicId[] = [];
+  for (const id of relicIds) {
+    if (typeof id === 'string' && id in RELIC_DEFINITIONS && !seen.has(id as RelicId)) {
+      seen.add(id as RelicId);
+      out.push(id as RelicId);
+    }
+  }
+  return out;
+}
+
+/**
+ * Computes exact source crop coordinates on `public/relics-sheet.jpg` (`1600x900`)
+ * for crisp square Canvas rendering of any of the 15 relics.
+ */
+export function getRelicSheetSourceRect(relicId: RelicId): {
+  sx: number;
+  sy: number;
+  sWidth: number;
+  sHeight: number;
+} {
+  const crop = RELIC_SHEET_CROPS[relicId];
+  const half = crop.cropSize / 2;
+  const sx = Math.max(
+    0,
+    Math.min(RELIC_SHEET_WIDTH - crop.cropSize, Math.round(crop.cx - half))
+  );
+  const sy = Math.max(
+    0,
+    Math.min(RELIC_SHEET_HEIGHT - crop.cropSize, Math.round(crop.cy - half))
+  );
+  return {
+    sx,
+    sy,
+    sWidth: crop.cropSize,
+    sHeight: crop.cropSize,
+  };
+}
+
 export function formatShareText(data: CertificateData): string {
   const displayName = resolveDisplayNickname(data.nickname);
+  const titleDef = getAchievementTitleByLabelOrId(data.titleBadge);
+  const titlePrefix = titleDef ? `[${titleDef.label}] ` : '';
   const scenario = getScenarioConfig(normalizeScenarioId(data.scenarioId));
   const faction = FACTIONS[data.factionId];
   const factionShareLabel =
@@ -61,14 +117,19 @@ export function formatShareText(data: CertificateData): string {
       ? '미토벌'
       : '미출현';
 
-  return [
+  const relics = sanitizeCertificateRelics(data.acquiredRelics);
+  const lines = [
     `[딸깍 삼국지 — 5분만에 천하통일 · ${scenario.name}]`,
-    `${displayName} 군주 (${factionShareLabel}) 천하통일 달성!`,
+    `${titlePrefix}${displayName} 군주 (${factionShareLabel}) 천하통일 달성!`,
     `등급: ${data.rank} (${data.rankTitle}) | 최종 점수: ${data.totalScore.toLocaleString('ko-KR')}점`,
     `소요 턴: ${data.turns}턴 | 전투 승리: ${data.battlesWon}/${data.battlesFought} | 최종 병력: ${data.totalTroops.toLocaleString('ko-KR')}명`,
     `${scenario.ambushDefeatLabel}: ${ambushText}`,
-    `도전하기: ${SHARE_URL}`,
-  ].join('\n');
+  ];
+  if (relics.length > 0) {
+    lines.push(`획득 전리품: ${relics.map((id) => RELIC_DEFINITIONS[id].name).join(' · ')}`);
+  }
+  lines.push(`도전하기: ${SHARE_URL}`);
+  return lines.join('\n');
 }
 
 function drawRoundedRect(
@@ -89,24 +150,18 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-const cachedPortraitSheets = new Map<string, HTMLImageElement>();
-const portraitSheetLoadPromises = new Map<string, Promise<HTMLImageElement | null>>();
+const cachedImageAssets = new Map<string, HTMLImageElement>();
+const imageAssetLoadPromises = new Map<string, Promise<HTMLImageElement | null>>();
 
-/**
- * Preloads the requested portrait sprite sheet once in browser environments so Canvas
- * certificate generation renders crisp circular portraits with zero flicker.
- */
-export function preloadPortraitSheet(
-  imageUrl: string = PORTRAIT_SHEET_URL
-): Promise<HTMLImageElement | null> {
+function preloadImageAsset(imageUrl: string): Promise<HTMLImageElement | null> {
   if (typeof window === 'undefined' || typeof Image === 'undefined') {
     return Promise.resolve(null);
   }
-  const cached = cachedPortraitSheets.get(imageUrl);
+  const cached = cachedImageAssets.get(imageUrl);
   if (cached && cached.complete && cached.naturalWidth > 0) {
     return Promise.resolve(cached);
   }
-  const existingPromise = portraitSheetLoadPromises.get(imageUrl);
+  const existingPromise = imageAssetLoadPromises.get(imageUrl);
   if (existingPromise) {
     return existingPromise;
   }
@@ -115,26 +170,51 @@ export function preloadPortraitSheet(
     const img = new Image();
     img.decoding = 'async';
     img.onload = () => {
-      cachedPortraitSheets.set(imageUrl, img);
+      cachedImageAssets.set(imageUrl, img);
       resolve(img);
     };
     img.onerror = () => {
-      portraitSheetLoadPromises.delete(imageUrl);
+      imageAssetLoadPromises.delete(imageUrl);
       resolve(null);
     };
     img.src = imageUrl;
   });
 
-  portraitSheetLoadPromises.set(imageUrl, loadPromise);
+  imageAssetLoadPromises.set(imageUrl, loadPromise);
   return loadPromise;
+}
+
+/**
+ * Preloads the requested portrait sprite sheet once in browser environments so Canvas
+ * certificate generation renders crisp circular portraits with zero flicker.
+ */
+export function preloadPortraitSheet(
+  imageUrl: string = PORTRAIT_SHEET_URL
+): Promise<HTMLImageElement | null> {
+  return preloadImageAsset(imageUrl);
+}
+
+/**
+ * Preloads `public/relics-sheet.jpg` (`1600x900`) so Certificate 2.0 renders razor-sharp
+ * gold-framed square relic thumbnails directly onto the Canvas.
+ */
+export function preloadRelicSheet(
+  imageUrl: string = RELIC_SHEET_URL
+): Promise<HTMLImageElement | null> {
+  return preloadImageAsset(imageUrl);
 }
 
 export function generateCertificateCanvas(
   data: CertificateData,
-  portraitImg?: HTMLImageElement | null
+  portraitImg?: HTMLImageElement | null,
+  relicSheetImg?: HTMLImageElement | null
 ): HTMLCanvasElement {
+  const uniqueRelics = sanitizeCertificateRelics(data.acquiredRelics);
+  const hasRelics = uniqueRelics.length > 0;
+  const titleDef = getAchievementTitleByLabelOrId(data.titleBadge);
+
   const width = 1080;
-  const height = 1260;
+  const height = hasRelics ? 1368 : 1260;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -175,8 +255,8 @@ export function generateCertificateCanvas(
     [830, 195, 892, 189],
     [130, 560, 185, 566],
     [910, 620, 965, 613],
-    [220, 980, 290, 974],
-    [760, 1020, 835, 1026],
+    [220, height - 280, 290, height - 286],
+    [760, height - 240, 835, height - 234],
   ];
   for (const [x1, y1, x2, y2] of fibers) {
     ctx.beginPath();
@@ -306,27 +386,27 @@ export function generateCertificateCanvas(
   ctx.lineTo(width - 96, 232);
   ctx.stroke();
 
-  // 4. Lord Portrait, Nickname & Faction Plaque
-  const heroY = 266;
-  drawRoundedRect(ctx, 96, heroY, width - 192, 184, 14);
+  // 4. Lord Portrait, Nickname, Equipped Achievement Title Seal & Faction Plaque
+  const heroY = 264;
+  drawRoundedRect(ctx, 96, heroY, width - 192, 186, 14);
   ctx.fillStyle = 'rgba(251, 246, 234, 0.92)';
   ctx.fill();
   ctx.strokeStyle = '#c6b18b';
   ctx.lineWidth = 2.2;
   ctx.stroke();
 
-  // Faction color ribbon pill on left side of hero block
-  drawRoundedRect(ctx, 118, heroY + 28, 12, 128, 6);
+  // Faction color ribbon bar on left side of hero block
+  drawRoundedRect(ctx, 118, heroY + 28, 12, 130, 6);
   ctx.fillStyle = factionPalette.color;
   ctx.fill();
 
-  // Circular Lord Portrait (from matching portrait sheet, with Hanja seal fallback)
+  // Circular Lord Portrait
   const avatarCx = 204;
-  const avatarCy = heroY + 92;
+  const avatarCy = heroY + 93;
   const avatarR = 58;
   const crop = PORTRAIT_CROPS[data.factionId];
   const seal = PORTRAIT_SEALS[data.factionId];
-  const sheetImage = portraitImg ?? cachedPortraitSheets.get(crop.imageUrl) ?? null;
+  const sheetImage = portraitImg ?? cachedImageAssets.get(crop.imageUrl) ?? null;
 
   ctx.save();
   ctx.beginPath();
@@ -383,24 +463,64 @@ export function generateCertificateCanvas(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = factionPalette.darkColor;
-  ctx.font = `700 26px ${sansFont}`;
+  ctx.font = `700 25px ${sansFont}`;
   ctx.fillText(
     `${scenario.name} · ${getScenarioFactionLabel(data.factionId, scenario.id)}`,
     textStartX,
-    heroY + 64
+    heroY + 58
   );
 
+  // Nickname + Optional Equipped Achievement Title Seal right next to it
   ctx.fillStyle = '#1f1a14';
-  ctx.font = `900 54px ${serifFont}`;
-  ctx.fillText(displayName, textStartX, heroY + 128);
+  ctx.font = `900 50px ${serifFont}`;
+  ctx.fillText(displayName, textStartX, heroY + 122);
 
+  if (titleDef) {
+    const nameWidth = ctx.measureText(displayName).width;
+    ctx.font = `900 24px ${serifFont}`;
+    const labelWidth = ctx.measureText(titleDef.label).width;
+    const badgeW = Math.max(98, Math.ceil(labelWidth + 30));
+    const badgeH = 42;
+    const maxBadgeX = width - 124 - badgeW;
+    const badgeX = Math.min(maxBadgeX, textStartX + nameWidth + 18);
+    const badgeY = heroY + 84;
+
+    drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, 7);
+    ctx.fillStyle = titleDef.sealBg;
+    ctx.fill();
+    ctx.strokeStyle = titleDef.sealBorder;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    drawRoundedRect(ctx, badgeX + 4, badgeY + 4, badgeW - 8, badgeH - 8, 4);
+    ctx.strokeStyle = 'rgba(255, 248, 224, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.fillStyle = titleDef.sealText;
+    ctx.font = `900 23px ${serifFont}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(titleDef.label, badgeX + badgeW / 2, badgeY + badgeH / 2 + 1);
+    ctx.restore();
+  }
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#6c5a42';
   ctx.font = `600 22px ${sansFont}`;
-  ctx.fillText(`칭호: ${data.rankTitle}`, textStartX, heroY + 164);
+  ctx.fillText(
+    titleDef
+      ? `등급 호칭: ${data.rankTitle} · 업적 인장: [${titleDef.label}]`
+      : `칭호: ${data.rankTitle}`,
+    textStartX,
+    heroY + 162
+  );
 
   // 5. Final Achievement Score Banner
-  const scoreY = 482;
-  drawRoundedRect(ctx, 96, scoreY, width - 192, 178, 14);
+  const scoreY = 474;
+  drawRoundedRect(ctx, 96, scoreY, width - 192, 170, 14);
   ctx.fillStyle = '#f3e4bf';
   ctx.fill();
   ctx.strokeStyle = '#bfa165';
@@ -410,26 +530,117 @@ export function generateCertificateCanvas(
   ctx.textAlign = 'center';
   ctx.fillStyle = '#6b4f1b';
   ctx.font = `700 24px ${sansFont}`;
-  ctx.fillText('최종 업적 점수', width / 2, scoreY + 46);
+  ctx.fillText('최종 업적 점수', width / 2, scoreY + 44);
 
   ctx.fillStyle = '#1d1711';
-  ctx.font = `900 66px ${serifFont}`;
-  ctx.fillText(`${data.totalScore.toLocaleString('ko-KR')}점`, width / 2, scoreY + 116);
+  ctx.font = `900 64px ${serifFont}`;
+  ctx.fillText(`${data.totalScore.toLocaleString('ko-KR')}점`, width / 2, scoreY + 112);
 
   ctx.fillStyle = '#6a542d';
   ctx.font = `600 21px ${sansFont}`;
   ctx.fillText(
     `기본 ${data.baseScore.toLocaleString('ko-KR')}  +  ${scenario.ambushDefeatLabel} ${data.lubuBonus.toLocaleString('ko-KR')}  +  잔여 병력 ${data.troopBonus.toLocaleString('ko-KR')}`,
     width / 2,
-    scoreY + 154
+    scoreY + 148
   );
 
+  // 5.5 Certificate 2.0: High-Res Cropped Relic Thumbnails Bar (only when >= 1 relic acquired)
+  let gridY = 676;
+  if (hasRelics) {
+    const relicBarX = 96;
+    const relicBarY = 664;
+    const relicBarW = width - 192;
+    const relicBarH = 126;
+    drawRoundedRect(ctx, relicBarX, relicBarY, relicBarW, relicBarH, 13);
+    ctx.fillStyle = 'rgba(250, 243, 226, 0.96)';
+    ctx.fill();
+    ctx.strokeStyle = '#c89b3c';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#6b4f1b';
+    ctx.font = `700 20px ${sansFont}`;
+    ctx.fillText(
+      `노획 · 계승 전리품 (${uniqueRelics.length}종)`,
+      relicBarX + 26,
+      relicBarY + 34
+    );
+
+    const resolvedRelicSheet =
+      relicSheetImg ?? cachedImageAssets.get(RELIC_SHEET_URL) ?? null;
+    const maxAvailW = relicBarW - 52;
+    const gap = uniqueRelics.length >= 12 ? 8 : 10;
+    const rawIconSize = Math.floor(
+      (maxAvailW - gap * (uniqueRelics.length - 1)) / Math.max(1, uniqueRelics.length)
+    );
+    const iconSize = Math.max(46, Math.min(64, rawIconSize));
+    const iconTop = relicBarY + 48;
+
+    uniqueRelics.forEach((relicId, idx) => {
+      const ix = relicBarX + 26 + idx * (iconSize + gap);
+      const iy = iconTop;
+      const def = RELIC_DEFINITIONS[relicId];
+      const rect = getRelicSheetSourceRect(relicId);
+
+      ctx.save();
+      drawRoundedRect(ctx, ix, iy, iconSize, iconSize, 8);
+      ctx.fillStyle = '#f4e9d2';
+      ctx.fill();
+      ctx.clip();
+
+      if (
+        resolvedRelicSheet &&
+        resolvedRelicSheet.complete &&
+        resolvedRelicSheet.naturalWidth > 0
+      ) {
+        ctx.drawImage(
+          resolvedRelicSheet,
+          rect.sx,
+          rect.sy,
+          rect.sWidth,
+          rect.sHeight,
+          ix,
+          iy,
+          iconSize,
+          iconSize
+        );
+      } else {
+        ctx.fillStyle = '#efe0be';
+        ctx.fillRect(ix, iy, iconSize, iconSize);
+        ctx.fillStyle = def.accentColor;
+        ctx.font = `900 ${Math.round(iconSize * 0.46)}px ${serifFont}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          RELIC_SHEET_CROPS[relicId].fallbackGlyph,
+          ix + iconSize / 2,
+          iy + iconSize / 2 + 1
+        );
+      }
+      ctx.restore();
+
+      // Double gold-leaf frame around each relic thumbnail
+      drawRoundedRect(ctx, ix, iy, iconSize, iconSize, 8);
+      ctx.strokeStyle = '#c89b3c';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      drawRoundedRect(ctx, ix + 2.5, iy + 2.5, iconSize - 5, iconSize - 5, 6);
+      ctx.strokeStyle = 'rgba(255, 248, 228, 0.72)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    });
+
+    gridY = 812;
+  }
+
   // 6. 2x2 Battlefield Statistics Cards
-  const gridY = 694;
   const colGap = 28;
-  const rowGap = 24;
+  const rowGap = 22;
   const cardW = (width - 192 - colGap) / 2;
-  const cardH = 152;
+  const cardH = 148;
 
   const statCards: Array<{
     label: string;
@@ -471,17 +682,18 @@ export function generateCertificateCanvas(
     ctx.stroke();
 
     ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#6c5c46';
     ctx.font = `600 23px ${sansFont}`;
-    ctx.fillText(card.label, x + 30, y + 52);
+    ctx.fillText(card.label, x + 30, y + 50);
 
     ctx.fillStyle = card.accent ?? '#1f1a14';
     ctx.font = `900 ${idx === 3 && data.lubuDefeated ? 34 : 42}px ${serifFont}`;
-    ctx.fillText(card.value, x + 30, y + 114);
+    ctx.fillText(card.value, x + 30, y + 112);
   });
 
   // 7. Bottom Watermark Footer
-  const footerY = height - 116;
+  const footerY = height - 114;
   ctx.strokeStyle = '#cbb792';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
@@ -490,6 +702,7 @@ export function generateCertificateCanvas(
   ctx.stroke();
 
   ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#64543e';
   ctx.font = `700 26px ${sansFont}`;
   ctx.fillText(SHARE_WATERMARK, width / 2, footerY + 12);
@@ -563,8 +776,11 @@ function isAbortError(err: unknown): boolean {
 
 export async function generateCertificateBlob(data: CertificateData): Promise<Blob> {
   const sheetUrl = PORTRAIT_CROPS[data.factionId]?.imageUrl ?? PORTRAIT_SHEET_URL;
-  const portraitImg = await preloadPortraitSheet(sheetUrl);
-  const canvas = generateCertificateCanvas(data, portraitImg);
+  const [portraitImg, relicSheetImg] = await Promise.all([
+    preloadPortraitSheet(sheetUrl),
+    preloadRelicSheet(),
+  ]);
+  const canvas = generateCertificateCanvas(data, portraitImg, relicSheetImg);
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) {

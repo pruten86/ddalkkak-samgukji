@@ -52,6 +52,26 @@ export const ALL_CITY_IDS: CityId[] = [
   'kuaiji',
 ];
 
+export const YUANSHAO_TURN_CITY_BONUS = 5;
+export const YUANSHAO_TURN_MAX_TOTAL_BONUS = 40;
+export const AUTO_RECRUIT_CITY_CAP = 48;
+export const ABSORBED_YUANSHAO_CITY_BONUS = 4;
+export const ABSORBED_YUANSHAO_MAX_TOTAL_BONUS = 32;
+
+export const SUNJIAN_MIN_GARRISON_TROOPS = 1;
+export const SUNJIAN_NEUTRAL_ATTACK_BONUS = 0.1;
+export const SUNJIAN_ATTACK_LOSS_REDUCTION = 0.4;
+export const SUNJIAN_MILITIA_FLOOR = 20;
+export const ABSORBED_SUNJIAN_ATTACK_BONUS = 0.1;
+export const ABSORBED_SUNJIAN_ATTACK_LOSS_REDUCTION = 0.2;
+export const ABSORBED_SUNJIAN_MILITIA_FLOOR = 10;
+
+export const SUNCE_CONQUEST_ATTACK_STEP = 0.04;
+export const SUNCE_CONQUEST_MAX_STACKS = 7;
+export const ABSORBED_SUNCE_CONQUEST_ATTACK_STEP = 0.02;
+export const ABSORBED_SUNCE_CONQUEST_MAX_STACKS = 7;
+export const SUNCE_AI_MAX_COMBO_STEPS = 20;
+
 export const FACTIONS: Record<FactionId, FactionConfig> = {
   shu: {
     id: 'shu',
@@ -122,7 +142,7 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     darkColor: '#0c5242',
     softBg: '#e1f2ee',
     traitName: '명문',
-    traitSummary: '매 턴 전 거점 +5 (최대 +40)',
+    traitSummary: `매 턴 거점 +${YUANSHAO_TURN_CITY_BONUS} (합산 +${YUANSHAO_TURN_MAX_TOTAL_BONUS} · 자동 충원 최대 ${AUTO_RECRUIT_CITY_CAP}명)`,
     attackMult: 1.0,
     defenseMult: 1.0,
     recruitMult: 1.0,
@@ -137,7 +157,7 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     darkColor: '#8b301d',
     softBg: '#fbe8e3',
     traitName: '맹호',
-    traitSummary: '공격 +15% (중립 성지 +25%) · 최소 잔류 1명',
+    traitSummary: `공격 +15%(중립 +25%) · 최소 잔류 1 · 공격 손실 ${Math.round(SUNJIAN_ATTACK_LOSS_REDUCTION * 100)}% 경감 · 용병 방어 ${SUNJIAN_MILITIA_FLOOR} 보장`,
     attackMult: 1.15,
     defenseMult: 1.0,
     recruitMult: 1.0,
@@ -152,9 +172,10 @@ export const FACTIONS: Record<FactionId, FactionConfig> = {
     darkColor: '#942d15',
     softBg: '#fde8e2',
     traitName: '강습',
-    traitSummary: '공격 +25% · 방어 -10%',
-    attackMult: 1.25,
-    defenseMult: 0.9,
+    traitSummary:
+      '기본 행동력 2 · 함락마다 공 +4%(최대 +28%) · 함락 시 무한 연격(연격 중 실패·비공격 시 턴 종료)',
+    attackMult: 1.0,
+    defenseMult: 1.0,
     recruitMult: 1.0,
     startSummary: '건업(70) · 회계(55)',
   },
@@ -447,22 +468,14 @@ export const BASE_RECRUIT_TROOPS = 35;
 export const LUOYANG_TURN_BONUS = 20;
 export const LUOYANG_DEFENSE_BONUS = 0.1;
 export const DONGZHUO_PLUNDER_TROOPS = 15;
-export const YUANSHAO_TURN_CITY_BONUS = 5;
-export const YUANSHAO_TURN_MAX_TOTAL_BONUS = 40;
-export const ABSORBED_YUANSHAO_CITY_BONUS = 4;
-export const ABSORBED_YUANSHAO_MAX_TOTAL_BONUS = 32;
 export const ABSORBED_DONGZHUO_ATTACK_BONUS = 0.1;
 export const ABSORBED_DONGZHUO_PLUNDER_TROOPS = 10;
-export const ABSORBED_SUNJIAN_ATTACK_BONUS = 0.1;
 export const ABSORBED_WEI_ATTACK_BONUS = 0.1;
-export const ABSORBED_SUNCE_ATTACK_BONUS = 0.15;
 export const ABSORBED_SHU_RECRUIT_BONUS = 0.2;
 export const ABSORBED_WU_DEFENSE_BONUS = 0.1;
 export const ABSORBED_SIMAYI_DEFENSE_BONUS = 0.1;
 export const WOLF_GLANCE_STREAK_REQUIRED = 2;
 export const WOLF_GLANCE_COUNTER_AP = 3;
-export const SUNJIAN_MIN_GARRISON_TROOPS = 1;
-export const SUNJIAN_NEUTRAL_ATTACK_BONUS = 0.1;
 export const IMPERIAL_SEAL_DEFENSE_BONUS = 0.1;
 export const IMPERIAL_SEAL_TURN_MAIN_CITY_BONUS = 12;
 export const RED_HARE_HALBERD_ATTACK_BONUS = 0.15;

@@ -4,7 +4,13 @@ import {
   getScenarioFactionColor,
   getScenarioFactionShortLabel,
 } from '../game/data';
-import { getCombatForecast, getTransportApCost, hasAbsorbedTrait } from '../game/engine';
+import {
+  getCombatForecast,
+  getTigerDefenseMilitia,
+  getTigerMilitiaFloor,
+  getTransportApCost,
+  hasAbsorbedTrait,
+} from '../game/engine';
 import { getScenarioConfig } from '../game/scenarios';
 import type {
   CityBurstEffect,
@@ -30,6 +36,7 @@ interface StrategyMapProps {
   redHareHalberdHolder?: FactionId | null;
   guaranteedGreatFireFaction?: FactionId | null;
   absorbedTraits?: Record<string, string[]>;
+  conquestGrowthStacks?: Record<string, number>;
   selectedCityId: CityId | null;
   commandMode: CommandMode;
   marchRatio: MarchRatio;
@@ -141,6 +148,7 @@ export function StrategyMap({
   redHareHalberdHolder = null,
   guaranteedGreatFireFaction = null,
   absorbedTraits = {},
+  conquestGrowthStacks = {},
   selectedCityId,
   commandMode,
   marchRatio,
@@ -218,6 +226,8 @@ export function StrategyMap({
               redHareHalberdHolder,
               guaranteedGreatFireFaction,
               absorbedTraits,
+              conquestGrowthStacks,
+              cities,
             }),
             fireBonus: playerHasFireCombo && firedCitiesThisTurn.includes(adjId),
           });
@@ -241,6 +251,7 @@ export function StrategyMap({
     redHareHalberdHolder,
     guaranteedGreatFireFaction,
     absorbedTraits,
+    conquestGrowthStacks,
     playerHasFireCombo,
   ]);
 
@@ -613,7 +624,14 @@ export function StrategyMap({
               firedCitiesThisTurn.includes(id);
 
             const ownerShortLabel = getScenarioFactionShortLabel(city.owner, scenarioId);
+            const nodeDefenseMilitia = getTigerDefenseMilitia(city, scenarioId, absorbedTraits);
+            const nodeMilitiaFloor =
+              nodeDefenseMilitia > 0
+                ? getTigerMilitiaFloor(city.owner, scenarioId, absorbedTraits)
+                : 0;
             const ariaLabel = `${city.name} (${ownerShortLabel}, 병력 ${city.troops}${
+              nodeMilitiaFloor > 0 ? `, 용병 방어 ${nodeMilitiaFloor} 보장` : ''
+            }${
               isImperial ? (isMultiCapital ? ', 수도' : ', 황성') : ''
             }${targetMeta?.forecast ? `, 예상 ${targetMeta.forecast}` : ''}${
               targetMeta?.fireBonus ? ', 화계 +20%' : ''
@@ -637,6 +655,7 @@ export function StrategyMap({
                 }}
                 className="cursor-pointer focus:outline-none"
               >
+                <title>{ariaLabel}</title>
                 {/* Invisible generous hit area for accurate finger tap */}
                 <circle
                   cx="0"

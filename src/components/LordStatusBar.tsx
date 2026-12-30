@@ -1,10 +1,13 @@
 import {
+  AUTO_RECRUIT_CITY_CAP,
   FACTIONS,
+  YUANSHAO_TURN_CITY_BONUS,
+  YUANSHAO_TURN_MAX_TOTAL_BONUS,
   getScenarioFactionColor,
   getScenarioFactionLabel,
   getScenarioFactionStats,
 } from '../game/data';
-import { hasAbsorbedTrait, hasWolfGlance } from '../game/engine';
+import { getSunceAttackBonus, hasAbsorbedTrait, hasWolfGlance } from '../game/engine';
 import type { PortraitEmotion } from '../game/portraits';
 import {
   RELIC_DEFINITIONS,
@@ -34,6 +37,9 @@ interface LordStatusBarProps {
   taipingTomeHolder?: FactionId | null;
   guaranteedGreatFireFaction?: FactionId | null;
   absorbedTraits?: Record<string, string[]>;
+  conquestGrowthStacks?: Record<string, number>;
+  sunceStreakThisTurn?: number;
+  absorbedSunceApRecoveredThisTurn?: boolean;
   wolfGlanceActive?: boolean;
   unbrokenDefenseStreak?: Record<string, number>;
 }
@@ -58,6 +64,9 @@ export function LordStatusBar({
   taipingTomeHolder = null,
   guaranteedGreatFireFaction = null,
   absorbedTraits = {},
+  conquestGrowthStacks = {},
+  sunceStreakThisTurn = 0,
+  absorbedSunceApRecoveredThisTurn = false,
   wolfGlanceActive = false,
   unbrokenDefenseStreak = {},
 }: LordStatusBarProps) {
@@ -82,7 +91,11 @@ export function LordStatusBar({
   const isFireSpecialist = playerFaction === 'wu' || playerFaction === 'luxun' || hasAbsorbedWu;
   const isZhugeLiang = playerFaction === 'zhugeliang' || hasAbsorbedZhuge;
   const isSunJian = playerFaction === 'sunjian';
+  const isSunCe = playerFaction === 'sunce';
   const isYuanShao = playerFaction === 'yuanshao';
+  const sunceBonusPct = Math.round(
+    getSunceAttackBonus(playerFaction, scenarioId, absorbedTraits, conquestGrowthStacks) * 100
+  );
   const playerHasWolfGlance = hasWolfGlance(playerFaction, scenarioId, absorbedTraits);
   const playerWolfStreak = unbrokenDefenseStreak[playerFaction] ?? 0;
   const playerHoldsSeal = imperialSealHolder === playerFaction;
@@ -142,9 +155,10 @@ export function LordStatusBar({
               {isYuanShao && (
                 <span
                   data-testid="hud-yuanshao-trait"
+                  title={`원소 [명문] — ${playerStats.traitSummary}`}
                   className="inline-flex shrink-0 items-center rounded border border-[#137a63]/55 bg-[#e1f2ee] px-2 py-0.5 text-[11px] font-bold text-[#0c5242] whitespace-nowrap sm:text-xs"
                 >
-                  매 턴 전 거점 +5 (최대 +40)
+                  매 턴 거점 +{YUANSHAO_TURN_CITY_BONUS} (합산 +{YUANSHAO_TURN_MAX_TOTAL_BONUS} · 자동 충원 최대 {AUTO_RECRUIT_CITY_CAP}명)
                 </span>
               )}
 
@@ -196,9 +210,22 @@ export function LordStatusBar({
               {isSunJian && (
                 <span
                   data-testid="hud-sunjian-trait"
+                  title={`손견 [맹호] — ${playerStats.traitSummary}`}
                   className="inline-flex items-center rounded border border-[#c84b31]/55 bg-[#fbe8e3] px-2 py-0.5 text-[11px] font-bold text-[#8b301d] break-keep sm:text-xs"
                 >
-                  공격 +15% (중립 성지 +25%) · 최소 잔류 1명
+                  {playerStats.traitSummary}
+                </span>
+              )}
+
+              {isSunCe && (
+                <span
+                  data-testid="hud-sunce-trait"
+                  title="손책 [강습] — 기본 행동력 2 · 성지 함락마다 공격력 +4% 영구 누적(최대 +28%) · 함락 시 행동력 유지 무한 연격(연격 중 실패·비공격 시 즉시 턴 종료)"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-[#d94826]/65 bg-[#fde8e2] px-2 py-0.5 text-[11px] font-extrabold text-[#942d15] whitespace-nowrap sm:text-xs"
+                >
+                  {sunceStreakThisTurn > 0
+                    ? `⚡ 강습 연격 중 (${sunceStreakThisTurn}연격 · 공 +${sunceBonusPct}%)`
+                    : `⚡ 강습: 공 +${sunceBonusPct}% · 함락시 연격`}
                 </span>
               )}
 
@@ -246,14 +273,25 @@ export function LordStatusBar({
 
               {playerAbsorbedList.map((traitId) => {
                 const relic = RELIC_DEFINITIONS[traitId];
+                const isAbsorbedSunce = traitId === 'sunce';
+                const badgeText = isAbsorbedSunce
+                  ? `[+강습 공 +${sunceBonusPct}%]`
+                  : relic.shortBadge;
+                const badgeTitle = isAbsorbedSunce
+                  ? `${relic.name} — ${relic.effectSummary} (현재 공 +${sunceBonusPct}%/14% · ${
+                      absorbedSunceApRecoveredThisTurn
+                        ? '이번 턴 첫 함락 +1 AP 발동 완료'
+                        : '이번 턴 첫 함락 +1 AP 대기'
+                    })`
+                  : `${relic.name} — ${relic.effectSummary}`;
                 return (
                   <span
                     key={traitId}
                     data-testid={`hud-absorbed-trait-${traitId}`}
-                    title={`${relic.name} — ${relic.effectSummary}`}
+                    title={badgeTitle}
                     className="inline-flex shrink-0 items-center rounded border border-[#b8924a] bg-[#fdf3d7] px-2 py-0.5 text-[11px] font-extrabold text-[#5c3d08] whitespace-nowrap sm:text-xs"
                   >
-                    {relic.shortBadge}
+                    {badgeText}
                   </span>
                 );
               })}

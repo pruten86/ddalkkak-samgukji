@@ -1,7 +1,9 @@
 import type { FactionId, ScenarioId } from './types';
 
-export const LATEST_UPDATE_VERSION = 'v2.4';
+export const LATEST_UPDATE_VERSION = 'v2.5';
 export const UPDATE_SEEN_STORAGE_KEY = 'ttalkkak_samgukji_seen_update_version';
+export const UPDATE_V25_BANNER_URL = '/update-v25-banner.jpg';
+export const PROMO_V25_HIDE_UNTIL_KEY = 'ddalkkak_hide_promo_v25_until';
 export const PROMO_V24_BANNER_URL = '/promo-v24.jpg';
 export const PROMO_V24_HIDE_UNTIL_KEY = 'ddalkkak_hide_promo_v24_until';
 export const PROMO_V23_BANNER_URL = '/promo-v23.jpg';
@@ -29,11 +31,53 @@ export interface UpdateNoteEntry {
 
 export const UPDATE_NOTES: readonly UpdateNoteEntry[] = [
   {
-    version: 'v2.4',
+    version: 'v2.5',
     date: '최신 업데이트',
-    title: '15인 군웅 풀 보이스 & 유산 계승 · 밸런스 대개편',
+    title: 'v2.5 연말 결산 업데이트 — 손책 파죽지세 · 삼국 도감 · 2027 새 시즌',
     badge: 'NEW',
-    bannerImage: PROMO_V24_BANNER_URL,
+    bannerImage: UPDATE_V25_BANNER_URL,
+    summary:
+      '강동의 소패왕 손책 「파죽지세」 무한 연격 & 손견·원소 밸런스 완성과 함께, 무로그인 영구 저장 「삼국 도감(전리품 15종 · 업적 칭호 7종)」, 「천하통일 인증서 2.0」, 2026 명예의 전당 연말 결산 아카이브 및 2027 시즌 칭호 배지 시스템이 도입되었습니다.',
+    previewPortraits: ['sunce', 'sunjian', 'yuanshao'],
+    jumpScenarioId: 'warlords_195',
+    jumpLabel: '195 군웅할거 바로 출정',
+    sections: [
+      {
+        heading: '⚡ 손책 `[강습]` 파죽지세 무한 연격 & 손견·원소 밸런스 완성',
+        items: [
+          '**손책 `[강습]` 정복 성장 & 무한 연격**: 기본 행동력 `2/2`로 시작하며, 출진 공격으로 성지를 함락할 때마다 **영구 공격력 `+4%` 누적(최대 `+28%`) + 행동력 소모 없이 연속 진격**! 단, **연격 진입 후 공격 실패 또는 비공격 행동(징병·수송·화공)** 시 즉시 턴이 종료됩니다 (`[+강습]` 계승 시 함락당 `+2%` 최대 `+14%` + 턴당 첫 함락 `+1 AP`)',
+          '**손견 `[맹호]` 2대 직관 규칙**: 총공세(`최소 잔류 1명`) + **성지 함락 시 아군 공격 손실 `40%` 경감**, 주둔 20명 미만 성지 피격 시 **비집계 의용 용병이 방어선 `20` 자동 보장** (`[+맹호]`는 손실 `20%` 경감 · 방어선 `10` 보장)',
+          '**원소 `[명문]` 성지당 자동 충원 상한(`48명`)**: 자동 충원으로만 병력이 `48명`을 넘지 않도록 상한을 적용해 후반 파밍을 억제하되, 수동 징병·수송·점령 병력에는 제한이 없습니다',
+        ],
+      },
+      {
+        heading: '📖 무로그인 「삼국 도감」 (15종 전리품 · 7종 업적 칭호) & 기기 백업',
+        items: [
+          '**전리품 15종 도감**: 여포·원술·장각·맹획·노식 및 10대 주요 군웅 격파·병합 즉시 고화질 유산 일러스트와 누적 획득 횟수(`획득 N회`)가 영구 기록됩니다 (미해금 항목은 실루엣 및 해금 조건 표시)',
+          '**업적 칭호 7종**: `전광석화`(12턴 이내) · `무결점`(무실점 수성 통일) · `정면돌파`(화공 0회) · `화신`(화공 4회+) · `수집가`(전리품 15종 완성) · `금군격파`(`IF · 천하대란` 노식 토벌 통일) · `천하무쌍`(5개 전 시나리오 SS등급) 달성 시 즉시 해금됩니다',
+          '**기기 이동용 도감 백업**: 도감 하단 `[도감 코드 복사]` / `[코드 불러오기]`로 PC와 모바일 간 수집 내역을 안전하게 이전할 수 있습니다',
+        ],
+      },
+      {
+        heading: '📜 천하통일 인증서 2.0 & 🏆 2026 연말 결산 · 2027 시즌 칭호 배지',
+        items: [
+          '**천하통일 인증서 2.0**: 해당 판에서 노획·계승한 **전리품 고화질 미니 아이콘**과 장착한 **업적 칭호 인장**이 통일 인증서 화면 및 저장용 PNG 이미지에 선명하게 각인됩니다',
+          '**결산 직전 닉네임 자동 채움 & 칭호 장착**: 명예의 전당 등록 시 직전 닉네임이 자동 입력되며, 내 브라우저에서 실제 해금한 칭호 중 1개를 골라 장착할 수 있습니다',
+          '**2026 아카이브 박제 & 2027 시즌 개막**: `[2026 연말 결산]` 요약 배너와 동일 닉네임 묶음(`외 N건 펼치기`)이 제공되며, 칭호 인장 배지는 **KST 2027년 1월 1일 00:00 개막하는 `[2027 시즌]` 기록에만** 깔끔하게 표시됩니다',
+        ],
+      },
+    ],
+    highlights: [
+      '손책 [강습] 정복 성장(최대 +28%) & 파죽지세 무한 연격 · 손견 [맹호] · 원소 [명문] 밸런스 완성',
+      '무로그인 영구 저장 「삼국 도감」 (15종 전리품 + 7종 업적 칭호 + 기기 이동용 백업 코드) 신설',
+      '「천하통일 인증서 2.0」 소형 고화질 전리품 아이콘 & 칭호 인장 각인 업그레이드',
+      '2026 명예의 전당 연말 결산 아카이브 · 직전 닉네임 자동 채움 · 2027 시즌 칭호 배지 연동',
+    ],
+  },
+  {
+    version: 'v2.4',
+    date: '이전 업데이트',
+    title: '15인 군웅 풀 보이스 & 유산 계승 · 밸런스 대개편',
     summary:
       '전 시나리오 15인 군웅 한국어 사극 육성 풀 보이스가 전면 탑재되고, 명예의 전당 공정 경쟁을 위한 원소·사마의·유물 밸런스 개편과 4대 역사 시나리오 「군웅 유산 계승」 및 15종 전용 이벤트 연출이 추가되었습니다.',
     previewPortraits: ['yuanshao', 'simayi', 'shu', 'yellow_turban', 'luzhi'],
@@ -148,7 +192,7 @@ export function isPromoBannerHidden(
     storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!targetStorage) return false;
   try {
-    const raw = targetStorage.getItem(PROMO_V24_HIDE_UNTIL_KEY);
+    const raw = targetStorage.getItem(PROMO_V25_HIDE_UNTIL_KEY);
     if (!raw) return false;
     const until = Number(raw);
     return Number.isFinite(until) && until > nowMs;
@@ -166,7 +210,7 @@ export function hidePromoBannerForToday(
     storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (targetStorage) {
     try {
-      targetStorage.setItem(PROMO_V24_HIDE_UNTIL_KEY, String(until));
+      targetStorage.setItem(PROMO_V25_HIDE_UNTIL_KEY, String(until));
     } catch {
       // Ignore storage quota errors gracefully
     }

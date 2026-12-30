@@ -1,17 +1,25 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Flame, Medal, Trophy, X } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Flame, Medal, Trophy, X } from 'lucide-react';
+import { getAchievementTitleByLabelOrId } from '../game/codex';
 import { VICTORY_RANK_STYLES, getScenarioFactionColor } from '../game/data';
 import { SCENARIO_ORDER, getScenarioConfig } from '../game/scenarios';
 import { sound } from '../game/sound';
 import type { PlayableFactionId, ScenarioId } from '../game/types';
 import {
+  computeArchive2026Summary,
   fetchHallOfFame,
+  filterHallOfFameBySeason,
   formatHallOfFameDateTime,
+  getDefaultHallOfFameSeason,
+  getEntrySeasonId,
   getHallOfFameFactionLabel,
+  groupHallOfFameEntriesByNickname,
   isSupabaseConfigured,
+  resolveSeasonTitleBadge,
   sortHallOfFameEntries,
   subscribeHallOfFameInserts,
   type HallOfFameEntry,
+  type HallOfFameSeasonId,
 } from '../lib/supabase';
 
 interface HallOfFameModalProps {
@@ -21,6 +29,15 @@ interface HallOfFameModalProps {
 
 type ScenarioFilterTab = 'all' | ScenarioId;
 type FactionFilterTab = 'all' | PlayableFactionId;
+
+const SEASON_TABS: ReadonlyArray<{
+  id: HallOfFameSeasonId;
+  label: string;
+  badge?: string;
+}> = [
+  { id: 'archive_2026', label: '2026 연말 결산', badge: '아카이브' },
+  { id: 'season_2027', label: '2027 시즌', badge: 'NEW' },
+];
 
 const SCENARIO_FILTER_TABS: Array<{ id: ScenarioFilterTab; label: string }> = [
   { id: 'all', label: '전체' },
@@ -199,15 +216,27 @@ function RankCrownIcon({
         strokeWidth="1.5"
       />
       <circle cx="12" cy="14" r="1.4" fill={tierStyle.crownJewel} />
-      <circle cx="12" cy="4.4" r="1.3" fill={tierStyle.crownFill} stroke={tierStyle.crownStroke} strokeWidth="1" />
+      <circle
+        cx="12"
+        cy="4.4"
+        r="1.3"
+        fill={tierStyle.crownFill}
+        stroke={tierStyle.crownStroke}
+        strokeWidth="1"
+      />
     </svg>
   );
 }
 
 export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) {
+  const [activeSeason, setActiveSeason] = useState<HallOfFameSeasonId>(() =>
+    recentEntry ? getEntrySeasonId(recentEntry) : getDefaultHallOfFameSeason()
+  );
   const [activeScenario, setActiveScenario] = useState<ScenarioFilterTab>('all');
   const [activeFaction, setActiveFaction] = useState<FactionFilterTab>('all');
   const [entries, setEntries] = useState<HallOfFameEntry[]>([]);
+  const [globalEntries, setGlobalEntries] = useState<HallOfFameEntry[]>([]);
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState<'supabase' | 'local'>(
     isSupabaseConfigured ? 'supabase' : 'local'
@@ -217,14 +246,43 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
 
   const factionTabs = useMemo(() => getFactionFilterTabs(activeScenario), [activeScenario]);
 
+  const handleSelectSeason = (nextSeason: HallOfFameSeasonId) => {
+    sound.playClick();
+    setActiveSeason(nextSeason);
+    setExpandedKeys({});
+  };
+
   const handleSelectScenario = (nextScenario: ScenarioFilterTab) => {
     sound.playClick();
     setActiveScenario(nextScenario);
+    setExpandedKeys({});
     const nextTabs = getFactionFilterTabs(nextScenario);
     if (!nextTabs.some((t) => t.id === activeFaction)) {
       setActiveFaction('all');
     }
   };
+
+  const toggleExpandGroup = (groupKey: string) => {
+    sound.playClick();
+    setExpandedKeys((prev) => ({
+      ...prev,
+      [groupKey]: !prev[groupKey],
+    }));
+  };
+
+  // Load unfiltered records once (or on recentEntry update) so the 2026 Year-End Summary Banner always reflects global 2026 totals
+  useEffect(() => {
+    let cancelled = false;
+    void fetchHallOfFame('all', 'all').then((res) => {
+      if (cancelled) return;
+      if (!res.error) {
+        setGlobalEntries(res.entries);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [recentEntryId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -234,6 +292,9 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
     void fetchHallOfFame(activeFaction, activeScenario).then((res) => {
       if (cancelled) return;
       setEntries(res.entries);
+      if (activeFaction === 'all' && activeScenario === 'all' && !res.error) {
+        setGlobalEntries(res.entries);
+      }
       setSource(res.source);
       setErrorMsg(res.error ?? null);
       setLoading(false);
@@ -244,21 +305,40 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
     };
   }, [activeFaction, activeScenario, recentEntryId]);
 
-  // Realtime Supabase INSERT subscription
+  // Realtime INSERT subscription
   useEffect(() => {
     if (!isSupabaseConfigured) return;
 
     const unsubscribe = subscribeHallOfFameInserts((newRow) => {
+      setGlobalEntries((prev) => {
+        if (prev.some((item) => item.id === newRow.id)) return prev;
+        return sortHallOfFameEntries([...prev, newRow], 500);
+      });
       if (activeScenario !== 'all' && newRow.scenario_id !== activeScenario) return;
       if (activeFaction !== 'all' && newRow.faction !== activeFaction) return;
       setEntries((prev) => {
         if (prev.some((item) => item.id === newRow.id)) return prev;
-        return sortHallOfFameEntries([...prev, newRow]);
+        return sortHallOfFameEntries([...prev, newRow], 500);
       });
     });
 
     return unsubscribe;
   }, [activeFaction, activeScenario]);
+
+  const seasonEntries = useMemo(
+    () => filterHallOfFameBySeason(entries, activeSeason),
+    [entries, activeSeason]
+  );
+
+  const groupedEntries = useMemo(
+    () => groupHallOfFameEntriesByNickname(seasonEntries, 50),
+    [seasonEntries]
+  );
+
+  const summary2026 = useMemo(() => {
+    const sourceRows = globalEntries.length > 0 ? globalEntries : entries;
+    return computeArchive2026Summary(sourceRows);
+  }, [globalEntries, entries]);
 
   return (
     <div
@@ -280,7 +360,18 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
               >
                 명예의 전당
               </h2>
-              {source === 'local' && (
+              {source === 'supabase' ? (
+                <span
+                  data-testid="hof-live-badge"
+                  className="inline-flex items-center gap-1 rounded border border-[#2e7d4f]/45 bg-[#e4f1e9] px-2 py-0.5 text-[11px] font-bold text-[#1f5737] whitespace-nowrap"
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-[#2e7d4f]"
+                    aria-hidden="true"
+                  />
+                  실시간 연동중
+                </span>
+              ) : (
                 <span
                   data-testid="hof-local-badge"
                   className="rounded border border-[#c7ae7c] bg-[#efe1be] px-2 py-0.5 text-[11px] font-semibold text-[#6c511f]"
@@ -289,8 +380,8 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                 </span>
               )}
             </div>
-            <p className="mt-1 text-xs text-[#635440]">
-              딸깍 삼국지 — 천하통일 상위 50위 영웅 기록 (점수 높은 순 · 턴 적은 순)
+            <p className="mt-1 text-xs text-[#635440] break-keep">
+              딸깍 삼국지 — 천하통일 상위 50위 영웅 기록 (동일 닉네임 최고 점수 대표 1건 등재)
             </p>
           </div>
           <button
@@ -307,8 +398,52 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
           </button>
         </div>
 
-        {/* Scenario & Faction Filter Tabs */}
+        {/* Season Tabs + Scenario & Faction Filter Tabs */}
         <div className="space-y-2 border-b border-[#dfd0b3] bg-[#f7eedb] px-4 py-2.5 sm:px-5">
+          {/* Season Switcher Tabs (KST 2026 Year-End Archive vs 2027 New Season) */}
+          <div
+            role="tablist"
+            aria-label="시즌 선택"
+            data-testid="hof-season-tablist"
+            className="grid grid-cols-2 gap-1.5 rounded-md border border-[#cdb993] bg-[#ebe0c7] p-1"
+          >
+            {SEASON_TABS.map((seasonTab) => {
+              const active = activeSeason === seasonTab.id;
+              return (
+                <button
+                  key={seasonTab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`hof-season-${seasonTab.id}`}
+                  onClick={() => handleSelectSeason(seasonTab.id)}
+                  className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded px-2.5 py-1 font-display text-xs font-black transition-all whitespace-nowrap sm:text-sm ${
+                    active
+                      ? seasonTab.id === 'archive_2026'
+                        ? 'bg-gradient-to-r from-[#5a3b0c] via-[#7c5112] to-[#5a3b0c] text-[#fef3c7] shadow-xs'
+                        : 'bg-gradient-to-r from-[#7e1b14] via-[#9e2a22] to-[#7e1b14] text-[#fef3c7] shadow-xs'
+                      : 'text-[#524636] hover:bg-[#f7efe0] hover:text-[#1f1a14]'
+                  }`}
+                >
+                  <span>{seasonTab.label}</span>
+                  {seasonTab.badge && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-sans text-[10px] font-extrabold leading-none ${
+                        active
+                          ? 'bg-[#fde68a] text-[#451a03]'
+                          : seasonTab.id === 'season_2027'
+                            ? 'bg-[#9e2a22] text-[#fef3c7]'
+                            : 'bg-[#d6c4a0] text-[#4a3b28]'
+                      }`}
+                    >
+                      {seasonTab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
           <div
             role="tablist"
             aria-label="시나리오별 순위 필터"
@@ -353,6 +488,7 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                   onClick={() => {
                     sound.playClick();
                     setActiveFaction(tab.id);
+                    setExpandedKeys({});
                   }}
                   className={`min-h-[30px] rounded-md px-2.5 py-0.5 text-[11px] font-bold transition-colors whitespace-nowrap sm:text-xs ${
                     active
@@ -369,6 +505,68 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto px-3.5 py-3 sm:px-5">
+          {/* 2026 Year-End Settlement Summary Banner (shown on 2026 Archive tab) */}
+          {activeSeason === 'archive_2026' && (
+            <section
+              aria-label="2026 연말 결산 요약"
+              data-testid="hof-2026-summary-banner"
+              className="mb-3 rounded-lg border border-[#cfa44a] bg-gradient-to-br from-[#fdf5dc] via-[#f8ebd0] to-[#f2dfc0] p-3 shadow-2xs"
+            >
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
+                <span className="font-display text-xs font-black text-[#5c3b06] sm:text-[13px]">
+                  📜 2026 연말 결산 명예 아카이브 (~2026.12.31 KST)
+                </span>
+                <span className="rounded border border-[#cfa44a]/70 bg-[#fff9ea] px-1.5 py-0.5 text-[10px] font-bold text-[#784f0a] whitespace-nowrap">
+                  영구 보존
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="rounded border border-[#dec48d] bg-[#fffaf0]/85 px-2.5 py-1.5">
+                  <div className="text-[10.5px] font-semibold text-[#7a6342]">
+                    2026 총 천하통일 기록 수
+                  </div>
+                  <div
+                    data-testid="hof-2026-total-count"
+                    className="mt-0.5 font-display text-sm font-black tabular-nums text-[#231a0e]"
+                  >
+                    {summary2026.totalUnifications.toLocaleString('ko-KR')}건
+                  </div>
+                </div>
+
+                <div className="rounded border border-[#dec48d] bg-[#fffaf0]/85 px-2.5 py-1.5">
+                  <div className="text-[10.5px] font-semibold text-[#7a6342]">
+                    2026 최고 점수 군주
+                  </div>
+                  <div
+                    data-testid="hof-2026-top-lord"
+                    className="mt-0.5 truncate font-display text-sm font-black text-[#7e1b14]"
+                  >
+                    {summary2026.topLord
+                      ? `${summary2026.topLord.nickname} · ${summary2026.topLord.score.toLocaleString('ko-KR')}점`
+                      : '집계 대기'}
+                  </div>
+                </div>
+
+                <div className="rounded border border-[#dec48d] bg-[#fffaf0]/85 px-2.5 py-1.5">
+                  <div className="text-[10.5px] font-semibold text-[#7a6342]">
+                    2026 최다 통일 군웅 TOP 3
+                  </div>
+                  <div
+                    data-testid="hof-2026-top-factions"
+                    className="mt-0.5 text-xs font-extrabold leading-snug text-[#3d2c14] break-keep"
+                  >
+                    {summary2026.topFactions.length > 0
+                      ? summary2026.topFactions
+                          .map((f, i) => `${i + 1}위 ${f.rulerName}(${f.count})`)
+                          .join(' · ')
+                      : '집계 대기'}
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
           {errorMsg && (
             <p
               role="alert"
@@ -383,17 +581,21 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
             <div className="py-12 text-center text-sm text-[#6b5c47]">
               영웅 기록을 불러오는 중...
             </div>
-          ) : entries.length === 0 ? (
+          ) : groupedEntries.length === 0 ? (
             <div
               data-testid="hof-empty-state"
               className="flex flex-col items-center justify-center py-12 text-center"
             >
               <Medal className="mb-2.5 h-9 w-9 text-[#b09a72]" aria-hidden="true" />
-              <p className="font-display text-base font-bold text-[#3b3227]">
-                아직 등재된 영웅이 없습니다
+              <p className="font-display text-base font-bold text-[#3b3227] break-keep">
+                {activeSeason === 'season_2027'
+                  ? '2027 새 시즌의 첫 천하통일 주인공을 기다리고 있습니다!'
+                  : '아직 등재된 영웅이 없습니다'}
               </p>
-              <p className="mt-1 text-xs text-[#6f5f4b]">
-                15개 성지를 모두 점령하고 명예의 전당에 첫 이름을 새겨 보세요!
+              <p className="mt-1 text-xs text-[#6f5f4b] break-keep">
+                {activeSeason === 'season_2027'
+                  ? '2027년 1월 1일(KST) 이후 달성한 통일 기록이 새 시즌 랭킹에 등재됩니다.'
+                  : '15개 성지를 모두 점령하고 명예의 전당에 첫 이름을 새겨 보세요!'}
               </p>
             </div>
           ) : (
@@ -404,7 +606,11 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                 data-testid="hof-mobile-list"
                 className="divide-y divide-[#e6d8bd] sm:hidden"
               >
-                {entries.map((entry, idx) => {
+                {groupedEntries.map((group, idx) => {
+                  const entry = group.representative;
+                  const extraEntries = group.extraEntries;
+                  const extraCount = extraEntries.length;
+                  const isExpanded = Boolean(expandedKeys[group.key]);
                   const pos = idx + 1;
                   const topTier = getTopRankTier(pos);
                   const rankStyle = VICTORY_RANK_STYLES[entry.rank] ?? VICTORY_RANK_STYLES.C;
@@ -416,129 +622,229 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                     entry.scenario_id
                   );
                   const formattedDate = formatHallOfFameDateTime(entry.created_at);
+                  const seasonBadgeLabel = resolveSeasonTitleBadge(entry, activeSeason);
+                  const titleBadgeDef = getAchievementTitleByLabelOrId(seasonBadgeLabel);
 
                   return (
                     <li
-                      key={entry.id}
+                      key={group.key}
                       data-testid={`hof-mobile-row-${pos}`}
-                      className={`flex items-start justify-between gap-2 py-2.5 px-1.5 ${
+                      className={`py-2.5 px-1.5 ${
                         topTier ? `rounded-sm ${topTier.rowBgClass}` : ''
                       }`}
                     >
-                      {/* Left: Rank Badge / Crown */}
-                      <div className="mt-0.5 shrink-0">
-                        {topTier ? (
-                          <span
-                            aria-label={topTier.label}
-                            data-testid={`hof-mobile-crown-${pos}`}
-                            className="inline-flex h-6 min-w-[38px] items-center justify-center gap-0.5 rounded border px-1 font-display text-xs font-black tabular-nums whitespace-nowrap shadow-2xs"
-                            style={{
-                              background: topTier.rankBg,
-                              borderColor: topTier.rankBorder,
-                              color: topTier.rankText,
-                            }}
-                          >
-                            <RankCrownIcon tierStyle={topTier} className="h-3.5 w-3.5 shrink-0" />
-                            <span>{pos}</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex h-6 min-w-[38px] items-center justify-center font-semibold text-xs text-[#6c5d49] tabular-nums">
-                            {pos}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Middle: Top-3 Title + Nickname + 7-Tier Rank Seal + Meta + KST Date */}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1 min-w-0">
-                          {topTier && (
+                      <div className="flex items-start justify-between gap-2">
+                        {/* Left: Rank Badge / Crown */}
+                        <div className="mt-0.5 shrink-0">
+                          {topTier ? (
                             <span
-                              data-testid={`hof-mobile-title-${pos}`}
-                              className="inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-black leading-none whitespace-nowrap"
+                              aria-label={topTier.label}
+                              data-testid={`hof-mobile-crown-${pos}`}
+                              className="inline-flex h-6 min-w-[38px] items-center justify-center gap-0.5 rounded border px-1 font-display text-xs font-black tabular-nums whitespace-nowrap shadow-2xs"
                               style={{
-                                backgroundColor: topTier.titleBg,
-                                borderColor: topTier.titleBorder,
-                                color: topTier.titleText,
+                                background: topTier.rankBg,
+                                borderColor: topTier.rankBorder,
+                                color: topTier.rankText,
                               }}
                             >
-                              {topTier.title}
+                              <RankCrownIcon tierStyle={topTier} className="h-3.5 w-3.5 shrink-0" />
+                              <span>{pos}</span>
                             </span>
-                          )}
-                          <span className="min-w-0 max-w-full truncate text-sm font-bold text-[#1f1a14]">
-                            {entry.nickname}
-                          </span>
-                          <span
-                            data-testid={`hof-mobile-rank-${pos}`}
-                            className="inline-flex shrink-0 items-center justify-center rounded border px-1.5 py-0.5 font-display text-[10px] font-black leading-none whitespace-nowrap"
-                            style={{
-                              background: rankStyle.badgeBg,
-                              borderColor: rankStyle.badgeBorder,
-                              color: rankStyle.badgeText,
-                              boxShadow: rankStyle.badgeShadow,
-                            }}
-                          >
-                            {entry.rank}등급
-                          </span>
-                        </div>
-
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#594b3a]">
-                          {activeScenario === 'all' && (
-                            <span className="rounded border border-[#d6c4a0] bg-[#f3e7cf] px-1 py-0 text-[10px] font-semibold text-[#6a5535] whitespace-nowrap">
-                              {scenarioInfo.filterLabel}
-                            </span>
-                          )}
-                          <span
-                            data-testid={`hof-mobile-faction-${pos}`}
-                            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-bold leading-none whitespace-nowrap"
-                            style={{
-                              backgroundColor: factionPalette.softBg,
-                              color: factionPalette.darkColor,
-                            }}
-                          >
-                            <span
-                              className="inline-block h-2 w-2 shrink-0 rounded-[2px]"
-                              style={{ backgroundColor: factionPalette.color }}
-                              aria-hidden="true"
-                            />
-                            {factionLabel}
-                          </span>
-                          <span aria-hidden="true" className="text-[#b6a68d]">
-                            ·
-                          </span>
-                          <span className="tabular-nums whitespace-nowrap">{entry.turns}턴</span>
-                          {entry.lubu_defeated && (
-                            <span
-                              title={`${scenarioInfo.ambushDefeatLabel} 보너스 (+1,500)`}
-                              className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap"
-                              style={{
-                                backgroundColor: ambushPalette.softBg,
-                                color: ambushPalette.darkColor,
-                              }}
-                            >
-                              <Flame className="h-2.5 w-2.5" aria-hidden="true" />
-                              {scenarioInfo.ambushDefeatLabel}
+                          ) : (
+                            <span className="inline-flex h-6 min-w-[38px] items-center justify-center font-semibold text-xs text-[#6c5d49] tabular-nums">
+                              {pos}
                             </span>
                           )}
                         </div>
 
-                        {formattedDate && (
-                          <time
-                            dateTime={entry.created_at ?? undefined}
-                            data-testid={`hof-mobile-time-${pos}`}
-                            className="mt-0.5 block text-[11px] leading-tight text-[#7c6d58] tabular-nums whitespace-nowrap"
-                          >
-                            {formattedDate}
-                          </time>
-                        )}
+                        {/* Middle: Top-3 Title + Nickname + 2027 Achievement Seal + 7-Tier Rank Seal + Meta */}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1 min-w-0">
+                            {topTier && (
+                              <span
+                                data-testid={`hof-mobile-title-${pos}`}
+                                className="inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-black leading-none whitespace-nowrap"
+                                style={{
+                                  backgroundColor: topTier.titleBg,
+                                  borderColor: topTier.titleBorder,
+                                  color: topTier.titleText,
+                                }}
+                              >
+                                {topTier.title}
+                              </span>
+                            )}
+                            <span className="min-w-0 max-w-full truncate text-sm font-bold text-[#1f1a14]">
+                              {entry.nickname}
+                            </span>
+                            {titleBadgeDef && (
+                              <span
+                                data-testid={`hof-mobile-badge-${pos}`}
+                                className="inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 font-display text-[10px] font-black leading-none whitespace-nowrap"
+                                style={{
+                                  backgroundColor: titleBadgeDef.sealBg,
+                                  borderColor: titleBadgeDef.sealBorder,
+                                  color: titleBadgeDef.sealText,
+                                }}
+                              >
+                                {titleBadgeDef.label}
+                              </span>
+                            )}
+                            <span
+                              data-testid={`hof-mobile-rank-${pos}`}
+                              className="inline-flex shrink-0 items-center justify-center rounded border px-1.5 py-0.5 font-display text-[10px] font-black leading-none whitespace-nowrap"
+                              style={{
+                                background: rankStyle.badgeBg,
+                                borderColor: rankStyle.badgeBorder,
+                                color: rankStyle.badgeText,
+                                boxShadow: rankStyle.badgeShadow,
+                              }}
+                            >
+                              {entry.rank}등급
+                            </span>
+                          </div>
+
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#594b3a]">
+                            {activeScenario === 'all' && (
+                              <span className="rounded border border-[#d6c4a0] bg-[#f3e7cf] px-1 py-0 text-[10px] font-semibold text-[#6a5535] whitespace-nowrap">
+                                {scenarioInfo.filterLabel}
+                              </span>
+                            )}
+                            <span
+                              data-testid={`hof-mobile-faction-${pos}`}
+                              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-bold leading-none whitespace-nowrap"
+                              style={{
+                                backgroundColor: factionPalette.softBg,
+                                color: factionPalette.darkColor,
+                              }}
+                            >
+                              <span
+                                className="inline-block h-2 w-2 shrink-0 rounded-[2px]"
+                                style={{ backgroundColor: factionPalette.color }}
+                                aria-hidden="true"
+                              />
+                              {factionLabel}
+                            </span>
+                            <span aria-hidden="true" className="text-[#b6a68d]">
+                              ·
+                            </span>
+                            <span className="tabular-nums whitespace-nowrap">{entry.turns}턴</span>
+                            {entry.lubu_defeated && (
+                              <span
+                                title={`${scenarioInfo.ambushDefeatLabel} 보너스 (+1,500)`}
+                                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap"
+                                style={{
+                                  backgroundColor: ambushPalette.softBg,
+                                  color: ambushPalette.darkColor,
+                                }}
+                              >
+                                <Flame className="h-2.5 w-2.5" aria-hidden="true" />
+                                {scenarioInfo.ambushDefeatLabel}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            {formattedDate && (
+                              <time
+                                dateTime={entry.created_at ?? undefined}
+                                data-testid={`hof-mobile-time-${pos}`}
+                                className="text-[11px] leading-tight text-[#7c6d58] tabular-nums whitespace-nowrap"
+                              >
+                                {formattedDate}
+                              </time>
+                            )}
+                            {extraCount > 0 && (
+                              <button
+                                type="button"
+                                aria-expanded={isExpanded}
+                                data-testid={`hof-mobile-expand-${pos}`}
+                                onClick={() => toggleExpandGroup(group.key)}
+                                className="inline-flex items-center gap-0.5 rounded border border-[#cbb792] bg-[#f4ead5] px-1.5 py-0.5 text-[10.5px] font-bold text-[#5c4829] hover:bg-[#eadbc0] whitespace-nowrap"
+                              >
+                                <span>
+                                  {isExpanded ? `외 ${extraCount}건 접기` : `외 ${extraCount}건 펼치기`}
+                                </span>
+                                {isExpanded ? (
+                                  <ChevronUp className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Right: Score */}
+                        <div className="shrink-0 text-right pl-1">
+                          <span className="font-display text-sm font-black tabular-nums text-[#1f1a14] whitespace-nowrap">
+                            {entry.score.toLocaleString('ko-KR')}
+                          </span>
+                          <span className="ml-0.5 text-[10px] font-semibold text-[#6b5c47]">점</span>
+                        </div>
                       </div>
 
-                      {/* Right: Score */}
-                      <div className="shrink-0 text-right pl-1">
-                        <span className="font-display text-sm font-black tabular-nums text-[#1f1a14] whitespace-nowrap">
-                          {entry.score.toLocaleString('ko-KR')}
-                        </span>
-                        <span className="ml-0.5 text-[10px] font-semibold text-[#6b5c47]">점</span>
-                      </div>
+                      {/* Mobile Expandable Accordion for Same-Nickname Extra Records */}
+                      {extraCount > 0 && isExpanded && (
+                        <ul
+                          data-testid={`hof-mobile-accordion-${pos}`}
+                          className="mt-2 ml-9 space-y-1.5 rounded border border-[#dfd0b3] bg-[#f5ecda]/90 p-2 text-[11px]"
+                        >
+                          {extraEntries.map((sub) => {
+                            const subScenario = getScenarioConfig(sub.scenario_id);
+                            const subPalette = getScenarioFactionColor(sub.faction, sub.scenario_id);
+                            const subFactionLabel = getHallOfFameFactionLabel(
+                              sub.faction,
+                              sub.scenario_id
+                            );
+                            const subRankStyle =
+                              VICTORY_RANK_STYLES[sub.rank] ?? VICTORY_RANK_STYLES.C;
+                            const subDate = formatHallOfFameDateTime(sub.created_at);
+
+                            return (
+                              <li
+                                key={sub.id}
+                                className="flex items-center justify-between gap-2 border-b border-[#e5d8be] pb-1 last:border-b-0 last:pb-0"
+                              >
+                                <div className="min-w-0 flex flex-wrap items-center gap-1">
+                                  <span className="rounded border border-[#d6c4a0] bg-[#fbf5e8] px-1 py-0 text-[10px] font-semibold text-[#6a5535] whitespace-nowrap">
+                                    {subScenario.filterLabel}
+                                  </span>
+                                  <span
+                                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold leading-none whitespace-nowrap"
+                                    style={{
+                                      backgroundColor: subPalette.softBg,
+                                      color: subPalette.darkColor,
+                                    }}
+                                  >
+                                    {subFactionLabel}
+                                  </span>
+                                  <span
+                                    className="inline-flex items-center rounded border px-1 py-0.5 font-display text-[9.5px] font-black leading-none whitespace-nowrap"
+                                    style={{
+                                      background: subRankStyle.badgeBg,
+                                      borderColor: subRankStyle.badgeBorder,
+                                      color: subRankStyle.badgeText,
+                                    }}
+                                  >
+                                    {sub.rank}
+                                  </span>
+                                  <span className="tabular-nums text-[#594b3a] whitespace-nowrap">
+                                    {sub.turns}턴
+                                  </span>
+                                  {subDate && (
+                                    <span className="tabular-nums text-[10px] text-[#7c6d58] whitespace-nowrap">
+                                      {subDate}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="shrink-0 font-display text-xs font-bold tabular-nums text-[#3b3022] whitespace-nowrap">
+                                  {sub.score.toLocaleString('ko-KR')}점
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
                     </li>
                   );
                 })}
@@ -559,7 +865,11 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#e8dcc4]">
-                    {entries.map((entry, idx) => {
+                    {groupedEntries.map((group, idx) => {
+                      const entry = group.representative;
+                      const extraEntries = group.extraEntries;
+                      const extraCount = extraEntries.length;
+                      const isExpanded = Boolean(expandedKeys[group.key]);
                       const pos = idx + 1;
                       const topTier = getTopRankTier(pos);
                       const rankStyle = VICTORY_RANK_STYLES[entry.rank] ?? VICTORY_RANK_STYLES.C;
@@ -571,127 +881,256 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
                         entry.scenario_id
                       );
                       const formattedDate = formatHallOfFameDateTime(entry.created_at);
+                      const desktopSeasonBadge = resolveSeasonTitleBadge(entry, activeSeason);
+                      const desktopTitleBadgeDef = getAchievementTitleByLabelOrId(desktopSeasonBadge);
 
                       return (
-                        <tr
-                          key={entry.id}
-                          data-testid={`hof-row-${pos}`}
-                          className={topTier ? topTier.rowBgClass : undefined}
-                        >
-                          <td className="py-2.5 pr-2 align-middle whitespace-nowrap">
-                            {topTier ? (
-                              <span
-                                aria-label={topTier.label}
-                                data-testid={`hof-crown-${pos}`}
-                                className="inline-flex h-6 min-w-[42px] items-center justify-center gap-1 rounded border px-1.5 font-display text-xs font-black tabular-nums whitespace-nowrap shadow-2xs"
-                                style={{
-                                  background: topTier.rankBg,
-                                  borderColor: topTier.rankBorder,
-                                  color: topTier.rankText,
-                                }}
-                              >
-                                <RankCrownIcon tierStyle={topTier} className="h-3.5 w-3.5 shrink-0" />
-                                <span>{pos}</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex min-w-[42px] justify-center font-semibold text-[#6c5d49] tabular-nums">
-                                {pos}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-2 max-w-[190px] align-middle">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                {topTier && (
-                                  <span
-                                    data-testid={`hof-title-${pos}`}
-                                    className="inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-black leading-none whitespace-nowrap"
-                                    style={{
-                                      backgroundColor: topTier.titleBg,
-                                      borderColor: topTier.titleBorder,
-                                      color: topTier.titleText,
-                                    }}
-                                  >
-                                    {topTier.title}
-                                  </span>
-                                )}
-                                <span className="truncate font-bold text-[#1f1a14]">
-                                  {entry.nickname}
+                        <Fragment key={group.key}>
+                          <tr
+                            data-testid={`hof-row-${pos}`}
+                            className={topTier ? topTier.rowBgClass : undefined}
+                          >
+                            <td className="py-2.5 pr-2 align-middle whitespace-nowrap">
+                              {topTier ? (
+                                <span
+                                  aria-label={topTier.label}
+                                  data-testid={`hof-crown-${pos}`}
+                                  className="inline-flex h-6 min-w-[42px] items-center justify-center gap-1 rounded border px-1.5 font-display text-xs font-black tabular-nums whitespace-nowrap shadow-2xs"
+                                  style={{
+                                    background: topTier.rankBg,
+                                    borderColor: topTier.rankBorder,
+                                    color: topTier.rankText,
+                                  }}
+                                >
+                                  <RankCrownIcon tierStyle={topTier} className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{pos}</span>
                                 </span>
-                              </div>
-                              <div className="mt-0.5 flex items-center gap-1.5">
-                                {activeScenario === 'all' && (
-                                  <span className="rounded border border-[#d6c4a0] bg-[#f3e7cf] px-1 py-0 text-[10px] font-semibold text-[#6a5535] whitespace-nowrap">
-                                    {scenarioInfo.filterLabel}
+                              ) : (
+                                <span className="inline-flex min-w-[42px] justify-center font-semibold text-[#6c5d49] tabular-nums">
+                                  {pos}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2 max-w-[260px] align-middle">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                  {topTier && (
+                                    <span
+                                      data-testid={`hof-title-${pos}`}
+                                      className="inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-black leading-none whitespace-nowrap"
+                                      style={{
+                                        backgroundColor: topTier.titleBg,
+                                        borderColor: topTier.titleBorder,
+                                        color: topTier.titleText,
+                                      }}
+                                    >
+                                      {topTier.title}
+                                    </span>
+                                  )}
+                                  <span className="truncate font-bold text-[#1f1a14]">
+                                    {entry.nickname}
                                   </span>
-                                )}
-                                {formattedDate && (
-                                  <time
-                                    dateTime={entry.created_at ?? undefined}
-                                    data-testid={`hof-time-${pos}`}
-                                    className="text-[11px] font-normal leading-tight text-[#7c6d58] tabular-nums whitespace-nowrap"
-                                  >
-                                    {formattedDate}
-                                  </time>
-                                )}
+                                  {desktopTitleBadgeDef && (
+                                    <span
+                                      data-testid={`hof-badge-${pos}`}
+                                      className="inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 font-display text-[10px] font-black leading-none whitespace-nowrap"
+                                      style={{
+                                        backgroundColor: desktopTitleBadgeDef.sealBg,
+                                        borderColor: desktopTitleBadgeDef.sealBorder,
+                                        color: desktopTitleBadgeDef.sealText,
+                                      }}
+                                    >
+                                      {desktopTitleBadgeDef.label}
+                                    </span>
+                                  )}
+                                  {extraCount > 0 && (
+                                    <button
+                                      type="button"
+                                      aria-expanded={isExpanded}
+                                      data-testid={`hof-expand-${pos}`}
+                                      onClick={() => toggleExpandGroup(group.key)}
+                                      className="inline-flex shrink-0 items-center gap-0.5 rounded border border-[#cbb792] bg-[#f4ead5] px-1.5 py-0.5 text-[10.5px] font-bold text-[#5c4829] transition-colors hover:bg-[#eadbc0] whitespace-nowrap"
+                                    >
+                                      <span>
+                                        {isExpanded
+                                          ? `외 ${extraCount}건 접기`
+                                          : `외 ${extraCount}건 펼치기`}
+                                      </span>
+                                      {isExpanded ? (
+                                        <ChevronUp className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                      ) : (
+                                        <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1.5">
+                                  {activeScenario === 'all' && (
+                                    <span className="rounded border border-[#d6c4a0] bg-[#f3e7cf] px-1 py-0 text-[10px] font-semibold text-[#6a5535] whitespace-nowrap">
+                                      {scenarioInfo.filterLabel}
+                                    </span>
+                                  )}
+                                  {formattedDate && (
+                                    <time
+                                      dateTime={entry.created_at ?? undefined}
+                                      data-testid={`hof-time-${pos}`}
+                                      className="text-[11px] font-normal leading-tight text-[#7c6d58] tabular-nums whitespace-nowrap"
+                                    >
+                                      {formattedDate}
+                                    </time>
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-2 align-middle whitespace-nowrap">
-                            <span
-                              data-testid={`hof-faction-${pos}`}
-                              className="inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-xs font-bold leading-tight whitespace-nowrap"
-                              style={{
-                                backgroundColor: factionPalette.softBg,
-                                color: factionPalette.darkColor,
-                              }}
-                            >
+                            </td>
+                            <td className="py-2.5 px-2 align-middle whitespace-nowrap">
                               <span
-                                className="inline-block h-2.5 w-2.5 shrink-0 rounded-[2px]"
-                                style={{ backgroundColor: factionPalette.color }}
-                                aria-hidden="true"
-                              />
-                              {factionLabel}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-2 text-center align-middle whitespace-nowrap">
-                            <span
-                              data-testid={`hof-rank-${pos}`}
-                              className="inline-flex min-w-[34px] items-center justify-center rounded border px-1.5 py-0.5 font-display text-xs font-black leading-none whitespace-nowrap"
-                              style={{
-                                background: rankStyle.badgeBg,
-                                borderColor: rankStyle.badgeBorder,
-                                color: rankStyle.badgeText,
-                                boxShadow: rankStyle.badgeShadow,
-                              }}
-                            >
-                              {entry.rank}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-2 text-right align-middle tabular-nums text-[#4a3e2e] whitespace-nowrap">
-                            {entry.turns}턴
-                          </td>
-                          <td className="py-2.5 px-2 text-center align-middle whitespace-nowrap">
-                            {entry.lubu_defeated ? (
-                              <span
-                                title={`${scenarioInfo.ambushDefeatLabel} 보너스 (+1,500)`}
-                                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-bold"
+                                data-testid={`hof-faction-${pos}`}
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-xs font-bold leading-tight whitespace-nowrap"
                                 style={{
-                                  backgroundColor: ambushPalette.softBg,
-                                  color: ambushPalette.darkColor,
+                                  backgroundColor: factionPalette.softBg,
+                                  color: factionPalette.darkColor,
                                 }}
                               >
-                                <Flame className="h-3 w-3" aria-hidden="true" />
-                                토벌
+                                <span
+                                  className="inline-block h-2.5 w-2.5 shrink-0 rounded-[2px]"
+                                  style={{ backgroundColor: factionPalette.color }}
+                                  aria-hidden="true"
+                                />
+                                {factionLabel}
                               </span>
-                            ) : (
-                              <span className="text-[#a0917a]">-</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 pl-2 text-right align-middle font-display font-black tabular-nums text-[#1f1a14] whitespace-nowrap">
-                            {entry.score.toLocaleString('ko-KR')}
-                          </td>
-                        </tr>
+                            </td>
+                            <td className="py-2.5 px-2 text-center align-middle whitespace-nowrap">
+                              <span
+                                data-testid={`hof-rank-${pos}`}
+                                className="inline-flex min-w-[34px] items-center justify-center rounded border px-1.5 py-0.5 font-display text-xs font-black leading-none whitespace-nowrap"
+                                style={{
+                                  background: rankStyle.badgeBg,
+                                  borderColor: rankStyle.badgeBorder,
+                                  color: rankStyle.badgeText,
+                                  boxShadow: rankStyle.badgeShadow,
+                                }}
+                              >
+                                {entry.rank}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-2 text-right align-middle tabular-nums text-[#4a3e2e] whitespace-nowrap">
+                              {entry.turns}턴
+                            </td>
+                            <td className="py-2.5 px-2 text-center align-middle whitespace-nowrap">
+                              {entry.lubu_defeated ? (
+                                <span
+                                  title={`${scenarioInfo.ambushDefeatLabel} 보너스 (+1,500)`}
+                                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-bold"
+                                  style={{
+                                    backgroundColor: ambushPalette.softBg,
+                                    color: ambushPalette.darkColor,
+                                  }}
+                                >
+                                  <Flame className="h-3 w-3" aria-hidden="true" />
+                                  토벌
+                                </span>
+                              ) : (
+                                <span className="text-[#a0917a]">-</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 pl-2 text-right align-middle font-display font-black tabular-nums text-[#1f1a14] whitespace-nowrap">
+                              {entry.score.toLocaleString('ko-KR')}
+                            </td>
+                          </tr>
+
+                          {extraCount > 0 && isExpanded && (
+                            <tr
+                              data-testid={`hof-accordion-${pos}`}
+                              className="bg-[#f5ecda]/80"
+                            >
+                              <td colSpan={7} className="px-4 py-2">
+                                <div className="space-y-1 rounded border border-[#dfd0b3] bg-[#fbf6ea] px-3 py-2 text-xs">
+                                  {extraEntries.map((sub, subIdx) => {
+                                    const subScenario = getScenarioConfig(sub.scenario_id);
+                                    const subPalette = getScenarioFactionColor(
+                                      sub.faction,
+                                      sub.scenario_id
+                                    );
+                                    const subFactionLabel = getHallOfFameFactionLabel(
+                                      sub.faction,
+                                      sub.scenario_id
+                                    );
+                                    const subAmbushPalette = getScenarioFactionColor(
+                                      subScenario.ambushFaction,
+                                      sub.scenario_id
+                                    );
+                                    const subRankStyle =
+                                      VICTORY_RANK_STYLES[sub.rank] ?? VICTORY_RANK_STYLES.C;
+                                    const subDate = formatHallOfFameDateTime(sub.created_at);
+
+                                    return (
+                                      <div
+                                        key={sub.id}
+                                        className="flex items-center justify-between gap-3 border-b border-[#ebe0c9] py-1 last:border-b-0 last:pb-0"
+                                      >
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <span className="tabular-nums text-[11px] font-semibold text-[#87755d]">
+                                            #{subIdx + 2}
+                                          </span>
+                                          <span className="rounded border border-[#d6c4a0] bg-[#f3e7cf] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#6a5535] whitespace-nowrap">
+                                            {subScenario.filterLabel}
+                                          </span>
+                                          <span
+                                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-bold leading-tight whitespace-nowrap"
+                                            style={{
+                                              backgroundColor: subPalette.softBg,
+                                              color: subPalette.darkColor,
+                                            }}
+                                          >
+                                            <span
+                                              className="inline-block h-2 w-2 shrink-0 rounded-[2px]"
+                                              style={{ backgroundColor: subPalette.color }}
+                                              aria-hidden="true"
+                                            />
+                                            {subFactionLabel}
+                                          </span>
+                                          <span
+                                            className="inline-flex min-w-[28px] items-center justify-center rounded border px-1 py-0.5 font-display text-[10.5px] font-black leading-none whitespace-nowrap"
+                                            style={{
+                                              background: subRankStyle.badgeBg,
+                                              borderColor: subRankStyle.badgeBorder,
+                                              color: subRankStyle.badgeText,
+                                            }}
+                                          >
+                                            {sub.rank}
+                                          </span>
+                                          <span className="tabular-nums text-[#4a3e2e] whitespace-nowrap">
+                                            {sub.turns}턴
+                                          </span>
+                                          {sub.lubu_defeated && (
+                                            <span
+                                              className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap"
+                                              style={{
+                                                backgroundColor: subAmbushPalette.softBg,
+                                                color: subAmbushPalette.darkColor,
+                                              }}
+                                            >
+                                              <Flame className="h-2.5 w-2.5" aria-hidden="true" />
+                                              토벌
+                                            </span>
+                                          )}
+                                          {subDate && (
+                                            <span className="tabular-nums text-[11px] text-[#7c6d58] whitespace-nowrap">
+                                              {subDate}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <span className="font-display font-bold tabular-nums text-[#2c241b] whitespace-nowrap">
+                                          {sub.score.toLocaleString('ko-KR')}점
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
                       );
                     })}
                   </tbody>
@@ -703,7 +1142,7 @@ export function HallOfFameModal({ onClose, recentEntry }: HallOfFameModalProps) 
 
         {/* Footer */}
         <div className="flex items-center justify-between gap-3 border-t border-[#dfd0b3] bg-[#f3e8d2] px-4 py-3 sm:px-5">
-          <p className="min-w-0 flex-1 text-[11px] leading-snug text-[#6a5b46]">
+          <p className="min-w-0 flex-1 text-[11px] leading-snug text-[#6a5b46] break-keep">
             점수 = 기본(최대 10,000) + 반란군 토벌(1,500) + 잔여 병력(최대 1,500)
           </p>
           <button

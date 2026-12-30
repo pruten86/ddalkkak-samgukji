@@ -1,5 +1,6 @@
 import { Flame, Shield, Swords, Users } from 'lucide-react';
 import {
+  AUTO_RECRUIT_CITY_CAP,
   getScenarioFactionColor,
   getScenarioFactionLabel,
   getScenarioFactionStats,
@@ -7,11 +8,16 @@ import {
 import {
   canUseFireAttack,
   canUseFreeTransport,
+  getAttackLossReduction,
   getFireApCost,
   getFireDamageRange,
   getMinGarrisonTroops,
   getRecruitAmount,
   getSendTroops,
+  getSunceAttackBonus,
+  getTigerDefenseMilitia,
+  getTigerMilitiaFloor,
+  hasAbsorbedTrait,
 } from '../game/engine';
 import {
   RELIC_DEFINITIONS,
@@ -47,6 +53,9 @@ interface CommandPanelProps {
   taipingTomeHolder?: FactionId | null;
   guaranteedGreatFireFaction?: FactionId | null;
   absorbedTraits?: Record<string, string[]>;
+  conquestGrowthStacks?: Record<string, number>;
+  sunceStreakThisTurn?: number;
+  absorbedSunceApRecoveredThisTurn?: boolean;
   isAiTurn: boolean;
   activeAiFaction: FactionId | null;
   chronicle: ChronicleEntry[];
@@ -81,6 +90,9 @@ export function CommandPanel({
   taipingTomeHolder = null,
   guaranteedGreatFireFaction = null,
   absorbedTraits = {},
+  conquestGrowthStacks = {},
+  sunceStreakThisTurn = 0,
+  absorbedSunceApRecoveredThisTurn = false,
   isAiTurn,
   activeAiFaction,
   chronicle,
@@ -112,6 +124,49 @@ export function CommandPanel({
     selectedCity && scenarioId !== 'if_chaos'
       ? (absorbedTraits[selectedCity.owner] ?? []).filter(isMajorLegacyFactionId)
       : [];
+  const selectedMilitiaFloor = selectedCity
+    ? getTigerMilitiaFloor(selectedCity.owner, scenarioId, absorbedTraits)
+    : 0;
+  const selectedDefenseMilitia = selectedCity
+    ? getTigerDefenseMilitia(selectedCity, scenarioId, absorbedTraits)
+    : 0;
+  const selectedHasAbsorbedTiger = Boolean(
+    selectedCity && hasAbsorbedTrait(selectedCity.owner, 'sunjian', scenarioId, absorbedTraits)
+  );
+  const selectedHasAbsorbedNoble = Boolean(
+    selectedCity && hasAbsorbedTrait(selectedCity.owner, 'yuanshao', scenarioId, absorbedTraits)
+  );
+  const selectedHasNobleClan = Boolean(
+    selectedCity && (selectedCity.owner === 'yuanshao' || selectedHasAbsorbedNoble)
+  );
+  const isSunCePlayer = playerFaction === 'sunce';
+  const isSunCeComboActive = isSunCePlayer && sunceStreakThisTurn > 0;
+  const selectedHasAbsorbedSunce = Boolean(
+    selectedCity && hasAbsorbedTrait(selectedCity.owner, 'sunce', scenarioId, absorbedTraits)
+  );
+  const selectedSunceBonusPct = selectedCity
+    ? Math.round(
+        getSunceAttackBonus(
+          selectedCity.owner,
+          scenarioId,
+          absorbedTraits,
+          conquestGrowthStacks
+        ) * 100
+      )
+    : 0;
+  const playerAttackLossRedPct = Math.round(
+    getAttackLossReduction(playerFaction, scenarioId, absorbedTraits) * 100
+  );
+  const adjacentEnemyMilitiaFloor =
+    selectedCity && selectedCity.owner === playerFaction
+      ? selectedCity.adjacent.reduce((maxFlr, adjId) => {
+          const adjCity = cities[adjId];
+          if (adjCity.owner === playerFaction) return maxFlr;
+          const m = getTigerDefenseMilitia(adjCity, scenarioId, absorbedTraits);
+          if (m <= 0) return maxFlr;
+          return Math.max(maxFlr, getTigerMilitiaFloor(adjCity.owner, scenarioId, absorbedTraits));
+        }, 0)
+      : 0;
   const playerHasGreatFire = guaranteedGreatFireFaction === playerFaction;
   const capitalDefensePct = Math.round(scenario.capitalDefenseBonus * 100);
   const isPlayerCity = selectedCity?.owner === playerFaction;
@@ -170,6 +225,22 @@ export function CommandPanel({
   const selectedStats = selectedCity
     ? getScenarioFactionStats(selectedCity.owner, scenarioId)
     : null;
+
+  const sunCeRecruitEndsTurn = isSunCePlayer && (isSunCeComboActive || ap <= 1);
+  const sunCeTransportCost = freeTransportReady ? 0 : 1;
+  const sunCeTransportEndsTurn =
+    isSunCePlayer && (isSunCeComboActive || (ap > 0 && ap - sunCeTransportCost <= 0));
+  const sunCeFireEndsTurn =
+    isSunCePlayer && (isSunCeComboActive || (ap > 0 && ap - fireCost <= 0));
+
+  const marchExtraHints: string[] = [];
+  if (playerAttackLossRedPct > 0 && ap > 0) {
+    marchExtraHints.push(`공격 손실 ${playerAttackLossRedPct}% 경감`);
+  }
+  if (adjacentEnemyMilitiaFloor > 0 && ap > 0) {
+    marchExtraHints.push(`적 용병 방어 ${adjacentEnemyMilitiaFloor} 보장`);
+  }
+  const marchExtraSuffix = marchExtraHints.length > 0 ? ` · ${marchExtraHints.join(' · ')}` : '';
 
   return (
     <aside
@@ -269,6 +340,44 @@ export function CommandPanel({
                   .join(' · ')}
               </p>
             )}
+            {selectedDefenseMilitia > 0 && (
+              <p
+                data-testid="selected-city-tiger-relief"
+                className="mt-1.5 rounded border border-[#c84b31]/55 bg-[#fbe8e3] px-2 py-1 text-xs font-bold text-[#8b301d] break-keep"
+              >
+                🛡️ {selectedHasAbsorbedTiger ? '[+맹호]' : '[맹호]'} 용병 방어 {selectedMilitiaFloor} 보장
+                (실병력 {selectedCity.troops} + 수비 용병 {selectedDefenseMilitia})
+              </p>
+            )}
+            {selectedHasNobleClan && selectedCity.troops >= AUTO_RECRUIT_CITY_CAP && (
+              <p
+                data-testid="selected-city-noble-cap"
+                className="mt-1.5 rounded border border-[#137a63]/55 bg-[#e1f2ee] px-2 py-1 text-xs font-bold text-[#0c5242] break-keep"
+              >
+                🏛️ {selectedHasAbsorbedNoble ? '[+명문]' : '[명문]'} 자동 충원 최대 {AUTO_RECRUIT_CITY_CAP}명
+                도달 (수동 징병·수송 가능)
+              </p>
+            )}
+            {(selectedCity.owner === 'sunce' || selectedHasAbsorbedSunce) && (
+              <p
+                data-testid="selected-city-sunce-growth"
+                className="mt-1.5 rounded border border-[#d94826]/55 bg-[#fde8e2] px-2 py-1 text-xs font-bold text-[#942d15] break-keep"
+              >
+                {selectedCity.owner === 'sunce'
+                  ? `⚡ [강습] 정복 성장: 공격력 +${selectedSunceBonusPct}% / +28%${
+                      isPlayerCity && sunceStreakThisTurn > 0
+                        ? ` · 강습 ${sunceStreakThisTurn}연격 중(실패·비공격 시 턴 종료)`
+                        : ' · 기본 행동력 2 · 함락 시 무한 연격'
+                    }`
+                  : `⚡ [+강습] 정복 성장: 공격력 +${selectedSunceBonusPct}% / +14%${
+                      isPlayerCity
+                        ? absorbedSunceApRecoveredThisTurn
+                          ? ' · 첫 함락 +1 AP 완료'
+                          : ' · 첫 함락 시 +1 AP 회복'
+                        : ''
+                    }`}
+              </p>
+            )}
             {selectedCity.owner === 'luzhi' && (
               <p
                 data-testid="selected-city-luzhi-perk"
@@ -301,16 +410,20 @@ export function CommandPanel({
       {/* Contextual Target Selection Guidance */}
       {commandMode !== 'idle' && selectedCity && (
         <div className="flex items-center justify-between gap-2 rounded-md border border-[#c99b49] bg-[#f7ecd2] px-3 py-2 text-xs text-[#4a3610]">
-          <span className="font-medium">
+          <span className="font-medium break-keep">
             {commandMode === 'march'
-              ? ap === 0 && freeTransportReady
-                ? `지도에서 무료 수송(0 AP)할 인접 아군 성지를 선택하세요 (${sendPreview}명 수송)`
-                : freeTransportReady
-                  ? `지도에서 출진(1 AP) 또는 무료 수송(0 AP)할 인접 성지를 선택하세요 (${sendPreview}명 파병)`
-                  : `지도에서 출진·수송할 인접 성지를 선택하세요 (${sendPreview}명 파병)`
+              ? isSunCeComboActive
+                ? `지도에서 강습 연격 출진(함락 시 AP 유지 · 실패 시 턴 종료) 또는 아군 수송(실행 후 턴 종료)할 인접 성지를 선택하세요 (${sendPreview}명 파병${marchExtraSuffix})`
+                : isSunCePlayer
+                  ? `지도에서 강습 출진(함락 시 AP 유지 무한 연격 · 실패 시 1 AP) 또는 아군 수송(${sunCeTransportCost} AP${sunCeTransportEndsTurn ? ' · 실행 후 턴 종료' : ''})할 인접 성지를 선택하세요 (${sendPreview}명 파병${marchExtraSuffix})`
+                  : ap === 0 && freeTransportReady
+                    ? `지도에서 무료 수송(0 AP)할 인접 아군 성지를 선택하세요 (${sendPreview}명 수송)`
+                    : freeTransportReady
+                      ? `지도에서 출진(1 AP) 또는 무료 수송(0 AP)할 인접 성지를 선택하세요 (${sendPreview}명 파병${marchExtraSuffix})`
+                      : `지도에서 출진·수송할 인접 성지를 선택하세요 (${sendPreview}명 파병${marchExtraSuffix})`
               : `지도에서 화공을 펼칠 인접 적 성지를 선택하세요 (${fireCost} AP · ${fireRangeText}${
                   maxFireUsesThisTurn > 1 ? ` · ${remainingFireUses}회 남음` : ''
-                })`}
+                }${sunCeFireEndsTurn ? ' · 실행 후 턴 종료' : ''})`}
           </span>
           <button
             type="button"
@@ -329,12 +442,19 @@ export function CommandPanel({
           onClick={onRecruit}
           disabled={!canAct}
           data-testid="cmd-recruit"
+          title={
+            isSunCeComboActive
+              ? '강습 연격 중: 징병 실행 후 연격 해제 및 즉시 턴 종료'
+              : sunCeRecruitEndsTurn
+                ? '마지막 행동력 1 소모 · 실행 후 턴 종료'
+                : undefined
+          }
           className="flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-md border border-[#bda884] bg-[#f3ead6] px-2 py-2 text-center transition-colors hover:bg-[#e8dcc2] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a]"
         >
           <Users className="h-4 w-4 text-[#2e7d4f]" aria-hidden="true" />
           <span className="text-xs font-bold text-[#1f1a14] whitespace-nowrap">징병</span>
-          <span className="tabular-nums text-[11px] font-medium text-[#5c4f3d] whitespace-nowrap">
-            +{recruitGain} · 1AP
+          <span className="tabular-nums text-[10.5px] font-medium text-[#5c4f3d] whitespace-nowrap">
+            {sunCeRecruitEndsTurn ? `+${recruitGain} · 실행 후 턴종료` : `+${recruitGain} · 1AP`}
           </span>
         </button>
 
@@ -344,6 +464,13 @@ export function CommandPanel({
           disabled={!canMarch}
           aria-pressed={commandMode === 'march'}
           data-testid="cmd-march"
+          title={
+            isSunCeComboActive
+              ? '강습 연격 중: 성지 함락 시 행동력 유지 무한 연격 · 공격 실패 또는 아군 수송 실행 후 즉시 턴 종료'
+              : isSunCePlayer
+                ? '성지 함락 시 행동력 유지 무한 연격 · 연격 발동 전 실패 또는 수송 시 1 AP 소모'
+                : undefined
+          }
           className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-md border px-1.5 py-2 text-center transition-colors disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] ${
             commandMode === 'march'
               ? 'border-[#255a8a] bg-[#255a8a] text-white'
@@ -375,11 +502,15 @@ export function CommandPanel({
                   : 'text-[#5c4f3d]'
             }`}
           >
-            {freeTransportReady
-              ? ap === 0
-                ? '첫 수송 0 AP'
-                : '수송 0AP · 1AP'
-              : `${Math.round(marchRatio * 100)}% · 1AP`}
+            {isSunCePlayer
+              ? sunCeTransportEndsTurn
+                ? `${Math.round(marchRatio * 100)}% · 함락연격/수송후종료`
+                : `${Math.round(marchRatio * 100)}% · 1AP · 함락연격`
+              : freeTransportReady
+                ? ap === 0
+                  ? '첫 수송 0 AP'
+                  : '수송 0AP · 1AP'
+                : `${Math.round(marchRatio * 100)}% · 1AP`}
           </span>
         </button>
 
@@ -389,6 +520,13 @@ export function CommandPanel({
           disabled={!canFire}
           aria-pressed={commandMode === 'fire'}
           data-testid="cmd-fire"
+          title={
+            isSunCeComboActive
+              ? '강습 연격 중: 화공 실행 후 연격 해제 및 즉시 턴 종료'
+              : sunCeFireEndsTurn
+                ? '마지막 행동력 소모 · 실행 후 턴 종료'
+                : undefined
+          }
           className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-md border px-1.5 py-2 text-center transition-colors disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231f1a] ${
             commandMode === 'fire'
               ? 'border-[#b5382a] bg-[#b5382a] text-white'
@@ -416,7 +554,11 @@ export function CommandPanel({
                   : 'text-[#5c4f3d]'
             }`}
           >
-            {remainingFireUses <= 0 ? '사용 완료' : `${fireCost} AP · ${fireRangeText}`}
+            {remainingFireUses <= 0
+              ? '사용 완료'
+              : sunCeFireEndsTurn
+                ? `${fireRangeText} · 실행 후 턴종료`
+                : `${fireCost} AP · ${fireRangeText}`}
           </span>
         </button>
       </div>

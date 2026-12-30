@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { BookMarked, BookOpen, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { BattleCutIn, type BattleCutInData } from './components/BattleCutIn';
+import { CodexModal } from './components/CodexModal';
 import { CommandPanel } from './components/CommandPanel';
 import {
   EndTurnConfirmModal,
@@ -16,12 +17,14 @@ import { LordStatusBar } from './components/LordStatusBar';
 import { RelicAcquireModal } from './components/RelicAcquireModal';
 import { SplashScreen } from './components/SplashScreen';
 import { StrategyMap } from './components/StrategyMap';
+import { recordRelicsUnlocked, recordVictoryAchievements } from './game/codex';
 import {
   ALL_PLAYABLE_FACTIONS,
   BASE_MAX_FIRE_USES,
   FACTIONS,
   SOUTHEAST_WIND_FIRE_BONUS,
   SOUTHEAST_WIND_MAX_FIRE_USES,
+  SUNCE_AI_MAX_COMBO_STEPS,
   WOLF_GLANCE_COUNTER_AP,
   getScenarioFactionColor,
   getScenarioFactionLabel,
@@ -30,6 +33,7 @@ import {
 import {
   advanceWolfGlanceTurn,
   applyEndOfRoundGrowth,
+  calculateVictoryRank,
   canUseFireAttack,
   checkAmbushAppearance,
   checkOutcome,
@@ -52,12 +56,15 @@ import {
   getFireDamageRange,
   getOwnedCities,
   getTransportApCost,
+  hasAbsorbedTrait,
   hasDefeatedAmbush,
   isGrandOffensiveTurn,
   isMajorEliminationReward,
   planAiAction,
+  recordConquestGrowthOnCapture,
   recordWolfGlanceBattleLoss,
   reserveVictoryBonusAp,
+  resolveAssaultPostActionAp,
   resolveImperialSealInheritance,
   resolveLuzhiDefeatSurrender,
   resolveMajorLegacyAbsorption,
@@ -293,11 +300,16 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showHallOfFame, setShowHallOfFame] = useState(false);
+  const [showCodex, setShowCodex] = useState(false);
   const [showUpdates, setShowUpdates] = useState(false);
   const [unreadUpdates, setUnreadUpdates] = useState<boolean>(() => hasUnreadUpdates());
   const [showEndTurnConfirm, setShowEndTurnConfirm] = useState(false);
   const [hasRegisteredHof, setHasRegisteredHof] = useState(false);
   const [recentHofEntry, setRecentHofEntry] = useState<HallOfFameEntry | null>(null);
+  const [matchAcquiredRelics, setMatchAcquiredRelics] = useState<RelicId[]>(
+    () => (state.pendingRelics as RelicId[]) ?? []
+  );
+  const [playerCitiesLost, setPlayerCitiesLost] = useState<number>(0);
   const [marchArrows, setMarchArrows] = useState<MarchArrowEffect[]>([]);
   const [cityBursts, setCityBursts] = useState<CityBurstEffect[]>([]);
   const [shakeMap, setShakeMap] = useState(false);
@@ -314,6 +326,8 @@ export default function App() {
   const cutInTimerRef = useRef<number | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const playerCitiesLostRef = useRef(playerCitiesLost);
+  playerCitiesLostRef.current = playerCitiesLost;
 
   useEffect(() => {
     return () => {
@@ -480,8 +494,11 @@ export default function App() {
     stopVoice();
     sound.playClick();
     setShowHallOfFame(false);
+    setShowCodex(false);
     setShowRules(false);
     setShowEndTurnConfirm(false);
+    setMatchAcquiredRelics([]);
+    setPlayerCitiesLost(0);
     resetLordStatus(stateRef.current.playerFaction);
     setState((prev) => createInitialGameState(prev.playerFaction, 'splash', prev.scenarioId));
   }, [resetLordStatus]);
@@ -493,6 +510,8 @@ export default function App() {
       const nextFaction = scenario.majorFactions.includes(stateRef.current.playerFaction)
         ? stateRef.current.playerFaction
         : scenario.defaultFaction;
+      setMatchAcquiredRelics([]);
+      setPlayerCitiesLost(0);
       resetLordStatus(nextFaction);
       setState((prev) => createInitialGameState(nextFaction, prev.phase, scenarioId));
     },
@@ -502,6 +521,8 @@ export default function App() {
   const handleSelectLobbyFaction = useCallback(
     (faction: PlayableFactionId) => {
       sound.playClick();
+      setMatchAcquiredRelics([]);
+      setPlayerCitiesLost(0);
       resetLordStatus(faction);
       setState((prev) => createInitialGameState(faction, prev.phase, prev.scenarioId));
     },
@@ -519,9 +540,12 @@ export default function App() {
     setCityBursts([]);
     setShowRules(false);
     setShowHallOfFame(false);
+    setShowCodex(false);
     setShowEndTurnConfirm(false);
     setHasRegisteredHof(false);
     setRecentHofEntry(null);
+    setMatchAcquiredRelics([]);
+    setPlayerCitiesLost(0);
     resetLordStatus(startFaction, getVoiceLine(startFaction, 'start'));
     setState((prev) => createInitialGameState(prev.playerFaction, 'playing', prev.scenarioId));
   }, [resetLordStatus]);
@@ -537,9 +561,12 @@ export default function App() {
     setCityBursts([]);
     setShowRules(false);
     setShowHallOfFame(false);
+    setShowCodex(false);
     setShowEndTurnConfirm(false);
     setHasRegisteredHof(false);
     setRecentHofEntry(null);
+    setMatchAcquiredRelics([]);
+    setPlayerCitiesLost(0);
     resetLordStatus(startFaction, getVoiceLine(startFaction, 'start'));
     setState((prev) => createInitialGameState(prev.playerFaction, 'playing', prev.scenarioId));
   }, [resetLordStatus]);
@@ -552,9 +579,12 @@ export default function App() {
     setCityBursts([]);
     setShowRules(false);
     setShowHallOfFame(false);
+    setShowCodex(false);
     setShowEndTurnConfirm(false);
     setHasRegisteredHof(false);
     setRecentHofEntry(null);
+    setMatchAcquiredRelics([]);
+    setPlayerCitiesLost(0);
     resetLordStatus(stateRef.current.playerFaction);
     setState((prev) => createInitialGameState(prev.playerFaction, 'lobby', prev.scenarioId));
   }, [resetLordStatus]);
@@ -580,6 +610,7 @@ export default function App() {
     if (
       cur.phase !== 'playing' ||
       cur.isAiTurn ||
+      cur.sunceAutoEndTurnPending ||
       cur.pendingEvent ||
       cur.pendingRelics.length > 0 ||
       cur.ap <= 0 ||
@@ -594,6 +625,14 @@ export default function App() {
       taipingTomeHolder: cur.taipingTomeHolder,
       absorbedTraits: cur.absorbedTraits,
     });
+    const assaultAp = resolveAssaultPostActionAp({
+      faction: cur.playerFaction,
+      actionKind: 'non_attack',
+      currentAp: cur.ap,
+      actionCost: 1,
+      sunceStreakThisTurn: cur.sunceStreakThisTurn,
+      absorbedSunceApRecoveredThisTurn: cur.absorbedSunceApRecoveredThisTurn,
+    });
     const recruitPalette = getScenarioFactionColor(cur.playerFaction, cur.scenarioId);
     const recruitBurstColor =
       cur.playerFaction === 'yellow_turban' ? recruitPalette.darkColor : recruitPalette.color;
@@ -605,14 +644,18 @@ export default function App() {
     const logEntry: ChronicleEntry = {
       id: uid('log'),
       turn: cur.turn,
-      text: `${city.name}에서 병력 ${gained}명을 징병했습니다.`,
+      text: `${city.name}에서 병력 ${gained}명을 징병했습니다.${
+        assaultAp.forceEndTurn ? ' (강습 연격 종료 · 턴 종료)' : ''
+      }`,
       faction: cur.playerFaction,
     };
 
     setState((prev) => ({
       ...prev,
       cities: nextCities,
-      ap: prev.ap - 1,
+      ap: assaultAp.nextAp,
+      sunceStreakThisTurn: assaultAp.nextSunceStreak,
+      sunceAutoEndTurnPending: assaultAp.forceEndTurn,
       commandMode: 'idle',
       chronicle: [logEntry, ...prev.chronicle].slice(0, 30),
     }));
@@ -650,6 +693,7 @@ export default function App() {
       if (
         cur.phase !== 'playing' ||
         cur.isAiTurn ||
+        cur.sunceAutoEndTurnPending ||
         cur.pendingEvent ||
         cur.pendingRelics.length > 0
       ) {
@@ -701,6 +745,7 @@ export default function App() {
             taipingTomeHolder: cur.taipingTomeHolder,
             guaranteedGreatFireFaction: cur.guaranteedGreatFireFaction,
             absorbedTraits: cur.absorbedTraits,
+            conquestGrowthStacks: cur.conquestGrowthStacks,
           }
         );
         if (!res) return;
@@ -709,6 +754,14 @@ export default function App() {
           const usedFreeTransport = actionCost === 0;
           const freeTransportTag =
             cur.playerFaction === 'zhugeliang' ? '북벌 0 AP' : '+북벌 0 AP';
+          const assaultAp = resolveAssaultPostActionAp({
+            faction: cur.playerFaction,
+            actionKind: 'non_attack',
+            currentAp: cur.ap,
+            actionCost,
+            sunceStreakThisTurn: cur.sunceStreakThisTurn,
+            absorbedSunceApRecoveredThisTurn: cur.absorbedSunceApRecoveredThisTurn,
+          });
           const transportPalette = getScenarioFactionColor(cur.playerFaction, cur.scenarioId);
           sound.playClick();
           spawnArrow(selected.id, targetId, cur.playerFaction, res.sentTroops, 'transport');
@@ -728,14 +781,16 @@ export default function App() {
             turn: cur.turn,
             text: `${selected.name} → ${target.name} 병력 ${res.sentTroops}명 수송${
               usedFreeTransport ? ` (${freeTransportTag})` : ''
-            }`,
+            }${assaultAp.forceEndTurn ? ' (강습 연격 종료 · 턴 종료)' : ''}`,
             faction: cur.playerFaction,
           };
 
           setState((prev) => ({
             ...prev,
             cities: res.cities,
-            ap: prev.ap - actionCost,
+            ap: assaultAp.nextAp,
+            sunceStreakThisTurn: assaultAp.nextSunceStreak,
+            sunceAutoEndTurnPending: assaultAp.forceEndTurn,
             freeTransportUsedThisTurn: prev.freeTransportUsedThisTurn || usedFreeTransport,
             selectedCityId: targetId,
             commandMode: 'idle',
@@ -746,25 +801,82 @@ export default function App() {
 
         // Battle!
         const battle = res.battle!;
+        const hadAbsorbedSunceBefore = hasAbsorbedTrait(
+          cur.playerFaction,
+          'sunce',
+          cur.scenarioId,
+          cur.absorbedTraits
+        );
+        const conquestGrowth = battle.attackerWon
+          ? recordConquestGrowthOnCapture(
+              cur.playerFaction,
+              cur.scenarioId,
+              cur.absorbedTraits,
+              cur.conquestGrowthStacks
+            )
+          : {
+              nextStacks: cur.conquestGrowthStacks,
+              gainedPct: 0,
+              totalBonusPct: 0,
+              isNativeSunce: false,
+              isAbsorbedSunce: false,
+            };
+        const assaultAp = resolveAssaultPostActionAp({
+          faction: cur.playerFaction,
+          actionKind: battle.attackerWon ? 'attack_win' : 'attack_fail',
+          currentAp: cur.ap,
+          actionCost: 1,
+          hadAbsorbedSunceBefore,
+          sunceStreakThisTurn: cur.sunceStreakThisTurn,
+          absorbedSunceApRecoveredThisTurn: cur.absorbedSunceApRecoveredThisTurn,
+        });
         const finalCapturedTroops =
           battle.remainingTroops + (battle.plunderBonus ?? 0) + (battle.pioneerBonus ?? 0);
         const battleBonusTags: string[] = [];
         if (battle.pioneerBonus) battleBonusTags.push(`개척 보급 +${battle.pioneerBonus}`);
         if (battle.plunderBonus) battleBonusTags.push(`폭정 약탈 +${battle.plunderBonus}`);
-        if (battle.lossSaved) battleBonusTags.push(`낭고 손실 경감 +${battle.lossSaved}`);
+        if (battle.reliefMilitiaTroops) {
+          battleBonusTags.push(`수비 용병 +${battle.reliefMilitiaTroops}명 방어`);
+        }
+        const playerLossTag =
+          cur.playerFaction === 'simayi'
+            ? hasAbsorbedTrait(cur.playerFaction, 'sunjian', cur.scenarioId, cur.absorbedTraits)
+              ? '낭고·맹호'
+              : '낭고'
+            : '맹호';
+        if (battle.lossSaved) {
+          battleBonusTags.push(`${playerLossTag} 손실 경감 +${battle.lossSaved}`);
+        }
         if (battle.fireBonusApplied) battleBonusTags.push('화계 +20%');
+        if (conquestGrowth.isNativeSunce) {
+          battleBonusTags.push(
+            `파죽지세 ${assaultAp.nextSunceStreak}연격 · 강습 공 +${conquestGrowth.totalBonusPct}%`
+          );
+        } else if (conquestGrowth.isAbsorbedSunce) {
+          battleBonusTags.push(
+            `+강습 공 +${conquestGrowth.totalBonusPct}%${
+              assaultAp.recoveredAp ? ' · 첫 함락 +1 AP' : ''
+            }`
+          );
+        }
 
         const burstSubLabel = battle.attackerWon
-          ? battle.pioneerBonus
-            ? `개척 +${battle.pioneerBonus}`
-            : battle.plunderBonus
-              ? `약탈 +${battle.plunderBonus}`
-              : battle.lossSaved
-                ? `낭고 +${battle.lossSaved}`
-                : battle.fireBonusApplied
-                  ? '화계 +20%'
-                  : undefined
-          : undefined;
+          ? conquestGrowth.isNativeSunce
+            ? `⚡ ${assaultAp.nextSunceStreak}연격! 공+${conquestGrowth.totalBonusPct}%`
+            : assaultAp.recoveredAp
+              ? `+강습 +1AP · 공+${conquestGrowth.totalBonusPct}%`
+              : battle.pioneerBonus
+                ? `개척 +${battle.pioneerBonus}`
+                : battle.plunderBonus
+                  ? `약탈 +${battle.plunderBonus}`
+                  : battle.lossSaved
+                    ? `${playerLossTag} +${battle.lossSaved}`
+                    : battle.fireBonusApplied
+                      ? '화계 +20%'
+                      : undefined
+          : battle.reliefMilitiaTroops
+            ? `용병 +${battle.reliefMilitiaTroops}`
+            : undefined;
 
         const capturePalette = getScenarioFactionColor(cur.playerFaction, cur.scenarioId);
         const captureBurstColor =
@@ -909,6 +1021,10 @@ export default function App() {
               newlyAcquired: [],
               nextAbsorbedTraits: cur.absorbedTraits,
             };
+        let nextConquestStacks = conquestGrowth.nextStacks;
+        if (legacyUpdate.newlyAcquired.includes('sunce')) {
+          nextConquestStacks = { ...nextConquestStacks, [cur.playerFaction]: 0 };
+        }
         if (legacyUpdate.newlyAcquired.includes('simayi')) {
           nextStreak = { ...nextStreak, [cur.playerFaction]: 0 };
           nextLost = { ...nextLost, [cur.playerFaction]: false };
@@ -925,6 +1041,8 @@ export default function App() {
         }
         if (acquiredRelics.length > 0) {
           sound.playDrum();
+          recordRelicsUnlocked(acquiredRelics);
+          setMatchAcquiredRelics((prev) => Array.from(new Set([...prev, ...acquiredRelics])));
         }
 
         const ytSurrenderNotice = ytDefeatUpdate.defeatedNow
@@ -934,19 +1052,50 @@ export default function App() {
         const capturedDisplayTroops =
           finalCapturedTroops + (luzhiUpdate.triggered ? luzhiUpdate.bonusPerCity : 0);
         const bonusText = battleBonusTags.length > 0 ? ` · ${battleBonusTags.join(' · ')}` : '';
+        const failTags: string[] = [];
+        if (battle.reliefMilitiaTroops) {
+          failTags.push(`수비 용병 +${battle.reliefMilitiaTroops}명 방어`);
+        }
+        if (battle.fireBonusApplied) {
+          failTags.push('화계 +20%');
+        }
+        const failTagText = failTags.length > 0 ? ` · ${failTags.join(' · ')}` : '';
         const logEntry: ChronicleEntry = {
           id: uid('log'),
           turn: cur.turn,
           text: battle.attackerWon
             ? `${selected.name}군(${res.sentTroops}명)이 ${target.name}을(를) 점령했습니다! (잔여 ${capturedDisplayTroops}${bonusText})`
-            : `${target.name} 공격이 실패했습니다 (수비 잔여 ${battle.remainingTroops}${
-                battle.fireBonusApplied ? ' · 화계 +20%' : ''
-              })`,
+            : `${target.name} 공격이 실패했습니다 (수비 잔여 ${battle.remainingTroops}${failTagText})`,
           faction: cur.playerFaction,
           highlight: 'battle',
         };
 
         const extraLogs: ChronicleEntry[] = [logEntry];
+        if (battle.attackerWon && conquestGrowth.isNativeSunce) {
+          extraLogs.unshift({
+            id: uid('sunce-combo'),
+            turn: cur.turn,
+            text: `⚡ 파죽지세 ${assaultAp.nextSunceStreak}연격! [강습] 공격력 +${conquestGrowth.totalBonusPct}% 누적 · 행동력 유지 연격 가능!`,
+            faction: cur.playerFaction,
+            highlight: 'event',
+          });
+        } else if (!battle.attackerWon && assaultAp.forceEndTurn) {
+          extraLogs.unshift({
+            id: uid('sunce-stop'),
+            turn: cur.turn,
+            text: `⚡ [강습 저지] ${target.name} 공략 실패로 남은 행동력이 소멸하고 손책군의 턴이 즉시 종료됩니다.`,
+            faction: cur.playerFaction,
+            highlight: 'event',
+          });
+        } else if (battle.attackerWon && conquestGrowth.isAbsorbedSunce && assaultAp.recoveredAp) {
+          extraLogs.unshift({
+            id: uid('absorbed-sunce-ap'),
+            turn: cur.turn,
+            text: `⚡ [+강습] 이번 턴 첫 성지 함락으로 행동력 +1 회복! (누적 공격력 +${conquestGrowth.totalBonusPct}%)`,
+            faction: cur.playerFaction,
+            highlight: 'event',
+          });
+        }
         if (battle.attackerWon && battle.pioneerBonus) {
           extraLogs.unshift({
             id: uid('pioneer'),
@@ -1064,6 +1213,16 @@ export default function App() {
         }
 
         const isUnificationVictory = outcome === 'victory';
+        if (isUnificationVictory) {
+          recordVictoryAchievements({
+            scenarioId: cur.scenarioId,
+            turn: cur.turn,
+            rank: calculateVictoryRank(cur.turn).rank,
+            firesUsed: cur.stats.firesUsed,
+            citiesLost: playerCitiesLostRef.current,
+            lubuDefeated: cur.lubuDefeated || defeatedAmbushNow,
+          });
+        }
         const deferUnificationForRelics = isUnificationVictory && acquiredRelics.length > 0;
         if (battle.attackerWon) {
           triggerLordReaction(
@@ -1128,7 +1287,11 @@ export default function App() {
           ...prev,
           phase: outcome ?? prev.phase,
           cities: citiesAfterRewards,
-          ap: prev.ap - 1,
+          ap: assaultAp.nextAp,
+          sunceStreakThisTurn: assaultAp.nextSunceStreak,
+          absorbedSunceApRecoveredThisTurn: assaultAp.nextAbsorbedRecovered,
+          sunceAutoEndTurnPending: assaultAp.forceEndTurn && !outcome,
+          conquestGrowthStacks: nextConquestStacks,
           nextTurnBonusAp: reserveVictoryBonusAp(prev.nextTurnBonusAp, eliminatedMajorFaction),
           selectedCityId: battle.attackerWon ? targetId : selected.id,
           commandMode: 'idle',
@@ -1284,11 +1447,21 @@ export default function App() {
           quote: res.luzhiFireHalved ? LUZHI_DIALOGUES.defend : undefined,
         });
 
+        const fireAssaultAp = resolveAssaultPostActionAp({
+          faction: cur.playerFaction,
+          actionKind: 'non_attack',
+          currentAp: cur.ap,
+          actionCost: fireCost,
+          sunceStreakThisTurn: cur.sunceStreakThisTurn,
+          absorbedSunceApRecoveredThisTurn: cur.absorbedSunceApRecoveredThisTurn,
+        });
         const fireLogs: ChronicleEntry[] = [
           {
             id: uid('log'),
             turn: cur.turn,
-            text: firePresentation.logText,
+            text: `${firePresentation.logText}${
+              fireAssaultAp.forceEndTurn ? ' (강습 연격 종료 · 턴 종료)' : ''
+            }`,
             faction: cur.playerFaction,
             highlight: firePresentation.logHighlight,
           },
@@ -1314,7 +1487,9 @@ export default function App() {
         setState((prev) => ({
           ...prev,
           cities: res.cities,
-          ap: prev.ap - fireCost,
+          ap: fireAssaultAp.nextAp,
+          sunceStreakThisTurn: fireAssaultAp.nextSunceStreak,
+          sunceAutoEndTurnPending: fireAssaultAp.forceEndTurn,
           fireUsesThisTurn: prev.fireUsesThisTurn + 1,
           firedCitiesThisTurn: prev.firedCitiesThisTurn.includes(targetId)
             ? prev.firedCitiesThisTurn
@@ -1361,6 +1536,8 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       commandMode: 'idle',
+      sunceAutoEndTurnPending: false,
+      sunceStreakThisTurn: 0,
       isAiTurn: true,
     }));
 
@@ -1374,6 +1551,7 @@ export default function App() {
     let workingPendingYtSurrender = startSnap.pendingYellowTurbanSurrender;
     let workingLuzhiSurrenderGranted = startSnap.luzhiSurrenderGranted;
     let workingAbsorbedTraits = startSnap.absorbedTraits;
+    let workingConquestStacks = { ...startSnap.conquestGrowthStacks };
     let workingStreak = { ...startSnap.unbrokenDefenseStreak };
     let workingLost = { ...startSnap.lostCitySinceLastTurn };
     const currentTurn = startSnap.turn;
@@ -1387,6 +1565,7 @@ export default function App() {
     let playerDefeatVoicedThisTurn = false;
     let luzhiAttackVoicedThisTurn = false;
     let workingDefeatedBy: FactionId | null = null;
+    let workingPlayerCitiesLost = playerCitiesLostRef.current;
 
     for (const aiFaction of aiOrder) {
       if (aiAbortRef.current !== runToken) return;
@@ -1427,14 +1606,16 @@ export default function App() {
         }));
       }
 
-      const maxAiSteps = getAiMaxActions(aiFaction, aiWolf.triggered);
+      let aiRemainingAp = getAiMaxActions(aiFaction, aiWolf.triggered);
+      let aiSunceStreak = 0;
+      let aiAbsorbedSunceRecovered = false;
       const stepDelay = aiFaction === 'luzhi' ? 400 : 260;
       const aiPalette = getScenarioFactionColor(aiFaction, startSnap.scenarioId);
       const aiBurstColor =
         aiFaction === 'yellow_turban' ? aiPalette.darkColor : aiPalette.color;
       let usedFireThisTurn = false;
 
-      for (let step = 0; step < maxAiSteps; step++) {
+      for (let step = 0; step < SUNCE_AI_MAX_COMBO_STEPS && aiRemainingAp > 0; step++) {
         if (aiAbortRef.current !== runToken) return;
 
         const plan = planAiAction(
@@ -1447,12 +1628,25 @@ export default function App() {
           workingRedHareHolder,
           usedFireThisTurn,
           workingGreatFireFaction,
-          workingAbsorbedTraits
+          workingAbsorbedTraits,
+          workingConquestStacks
         );
         if (!plan) break;
+        let aiForceBreakAfterStep = false;
 
         if (plan.type === 'fire') {
           usedFireThisTurn = true;
+          const fireApUpd = resolveAssaultPostActionAp({
+            faction: aiFaction,
+            actionKind: 'non_attack',
+            currentAp: aiRemainingAp,
+            actionCost: 1,
+            sunceStreakThisTurn: aiSunceStreak,
+            absorbedSunceApRecoveredThisTurn: aiAbsorbedSunceRecovered,
+          });
+          aiRemainingAp = fireApUpd.nextAp;
+          aiSunceStreak = fireApUpd.nextSunceStreak;
+          aiForceBreakAfterStep = fireApUpd.forceEndTurn;
           const targetCity = workingCities[plan.toId];
           const fireRes = executeLuzhiAiFire(workingCities, plan.fromId, plan.toId);
           if (fireRes) {
@@ -1516,6 +1710,12 @@ export default function App() {
         } else if (plan.type === 'attack') {
           const fromName = workingCities[plan.fromId].name;
           const toName = workingCities[plan.toId].name;
+          const aiHadAbsorbedSunceBefore = hasAbsorbedTrait(
+            aiFaction,
+            'sunce',
+            startSnap.scenarioId,
+            workingAbsorbedTraits
+          );
           const res = executeMarchOrTransport(
             workingCities,
             plan.fromId,
@@ -1530,9 +1730,39 @@ export default function App() {
               taipingTomeHolder: workingTaipingHolder,
               guaranteedGreatFireFaction: workingGreatFireFaction,
               absorbedTraits: workingAbsorbedTraits,
+              conquestGrowthStacks: workingConquestStacks,
             }
           );
           if (res && res.battle) {
+            const aiConquestUpd = res.battle.attackerWon
+              ? recordConquestGrowthOnCapture(
+                  aiFaction,
+                  startSnap.scenarioId,
+                  workingAbsorbedTraits,
+                  workingConquestStacks
+                )
+              : {
+                  nextStacks: workingConquestStacks,
+                  gainedPct: 0,
+                  totalBonusPct: 0,
+                  isNativeSunce: false,
+                  isAbsorbedSunce: false,
+                };
+            workingConquestStacks = aiConquestUpd.nextStacks;
+            const aiAssaultAp = resolveAssaultPostActionAp({
+              faction: aiFaction,
+              actionKind: res.battle.attackerWon ? 'attack_win' : 'attack_fail',
+              currentAp: aiRemainingAp,
+              actionCost: 1,
+              hadAbsorbedSunceBefore: aiHadAbsorbedSunceBefore,
+              sunceStreakThisTurn: aiSunceStreak,
+              absorbedSunceApRecoveredThisTurn: aiAbsorbedSunceRecovered,
+            });
+            aiRemainingAp = aiAssaultAp.nextAp;
+            aiSunceStreak = aiAssaultAp.nextSunceStreak;
+            aiAbsorbedSunceRecovered = aiAssaultAp.nextAbsorbedRecovered;
+            aiForceBreakAfterStep = aiAssaultAp.forceEndTurn;
+
             spawnArrow(plan.fromId, plan.toId, aiFaction, res.sentTroops, 'attack', 550);
             await delay(300);
             if (aiAbortRef.current !== runToken) return;
@@ -1668,6 +1898,9 @@ export default function App() {
                 };
             if (legacyUpdate.absorbedNow) {
               workingAbsorbedTraits = legacyUpdate.nextAbsorbedTraits;
+              if (legacyUpdate.newlyAcquired.includes('sunce')) {
+                workingConquestStacks = { ...workingConquestStacks, [aiFaction]: 0 };
+              }
               if (legacyUpdate.newlyAcquired.includes('simayi')) {
                 workingStreak = { ...workingStreak, [aiFaction]: 0 };
                 workingLost = { ...workingLost, [aiFaction]: false };
@@ -1707,6 +1940,8 @@ export default function App() {
                 playVoice('luzhi', 'attack', DEFAULT_VOICE_DELAY_MS);
               }
               if (res.battle.attackerWon) {
+                workingPlayerCitiesLost += 1;
+                setPlayerCitiesLost(workingPlayerCitiesLost);
                 triggerLordReaction(
                   'defeat',
                   'defend_lose',
@@ -1742,18 +1977,29 @@ export default function App() {
                   attackerEmotion: 'defeat',
                   defenderEmotion: 'victory',
                   headline: `🛡️ ${toName} 수성 성공!`,
-                  subline: `${playerCutInName} 방어 · 잔여 ${res.battle.remainingTroops}명`,
+                  subline: `${playerCutInName} 방어 · 잔여 ${res.battle.remainingTroops}명${
+                    res.battle.reliefMilitiaTroops
+                      ? ` · 수비 용병 +${res.battle.reliefMilitiaTroops}명 방어`
+                      : ''
+                  }`,
                   quote: isLuzhiAttack ? LUZHI_DIALOGUES.attack : undefined,
                 });
               }
             }
+            const aiLossTag = aiFaction === 'simayi' ? '낭고' : '맹호';
             const aiBurstSub = res.battle.attackerWon
-              ? res.battle.pioneerBonus
-                ? `개척 +${res.battle.pioneerBonus}`
-                : res.battle.plunderBonus
-                  ? `약탈 +${res.battle.plunderBonus}`
-                  : undefined
-              : undefined;
+              ? aiConquestUpd.isNativeSunce
+                ? `⚡ ${aiSunceStreak}연격! 공+${aiConquestUpd.totalBonusPct}%`
+                : res.battle.pioneerBonus
+                  ? `개척 +${res.battle.pioneerBonus}`
+                  : res.battle.plunderBonus
+                    ? `약탈 +${res.battle.plunderBonus}`
+                    : res.battle.lossSaved
+                      ? `${aiLossTag} +${res.battle.lossSaved}`
+                      : undefined
+              : res.battle.reliefMilitiaTroops
+                ? `용병 +${res.battle.reliefMilitiaTroops}`
+                : undefined;
             spawnBurst(
               plan.toId,
               res.battle.attackerWon ? 'capture' : 'clash',
@@ -1762,13 +2008,28 @@ export default function App() {
               950,
               aiBurstSub ? { subLabel: aiBurstSub } : undefined
             );
+            const aiLogNotes: string[] = [];
+            if (res.battle.attackerWon && aiConquestUpd.isNativeSunce) {
+              aiLogNotes.push(`⚡ 파죽지세 ${aiSunceStreak}연격! 공 +${aiConquestUpd.totalBonusPct}%`);
+            } else if (res.battle.attackerWon && aiConquestUpd.isAbsorbedSunce) {
+              aiLogNotes.push(
+                `+강습 공 +${aiConquestUpd.totalBonusPct}%${aiAssaultAp.recoveredAp ? ' · 첫 함락 +1 AP' : ''}`
+              );
+            }
+            if (res.battle.attackerWon && res.battle.lossSaved) {
+              aiLogNotes.push(`${aiLossTag} 손실 경감 +${res.battle.lossSaved}`);
+            }
+            if (res.battle.reliefMilitiaTroops) {
+              aiLogNotes.push(`수비 용병 +${res.battle.reliefMilitiaTroops}명 방어`);
+            }
+            const aiLogSuffix = aiLogNotes.length > 0 ? ` (${aiLogNotes.join(' · ')})` : '';
             const aiBattleLogs: ChronicleEntry[] = [
               {
                 id: uid('ailog'),
                 turn: currentTurn,
                 text: res.battle.attackerWon
-                  ? `${aiShortName}(${fromName})이 ${toName}을(를) 점령했습니다.`
-                  : `${aiShortName}의 ${toName} 공격이 격퇴되었습니다.`,
+                  ? `${aiShortName}(${fromName})이 ${toName}을(를) 점령했습니다.${aiLogSuffix}`
+                  : `${aiShortName}의 ${toName} 공격이 격퇴되었습니다.${aiLogSuffix}`,
                 faction: aiFaction,
                 highlight: res.battle.defenderFaction === playerFaction ? 'battle' : 'normal',
               },
@@ -1879,13 +2140,27 @@ export default function App() {
               pendingYellowTurbanSurrender: workingPendingYtSurrender,
               luzhiSurrenderGranted: workingLuzhiSurrenderGranted,
               absorbedTraits: workingAbsorbedTraits,
+              conquestGrowthStacks: workingConquestStacks,
               unbrokenDefenseStreak: workingStreak,
               lostCitySinceLastTurn: workingLost,
               chronicle: [...aiBattleLogs, ...prev.chronicle].slice(0, 30),
             }));
             await delay(stepDelay);
+          } else {
+            break;
           }
         } else if (plan.type === 'transport') {
+          const transportApUpd = resolveAssaultPostActionAp({
+            faction: aiFaction,
+            actionKind: 'non_attack',
+            currentAp: aiRemainingAp,
+            actionCost: 1,
+            sunceStreakThisTurn: aiSunceStreak,
+            absorbedSunceApRecoveredThisTurn: aiAbsorbedSunceRecovered,
+          });
+          aiRemainingAp = transportApUpd.nextAp;
+          aiSunceStreak = transportApUpd.nextSunceStreak;
+          aiForceBreakAfterStep = transportApUpd.forceEndTurn;
           const res = executeMarchOrTransport(
             workingCities,
             plan.fromId,
@@ -1895,6 +2170,7 @@ export default function App() {
             {
               scenarioId: startSnap.scenarioId,
               absorbedTraits: workingAbsorbedTraits,
+              conquestGrowthStacks: workingConquestStacks,
             }
           );
           if (res) {
@@ -1905,6 +2181,17 @@ export default function App() {
             setState((prev) => ({ ...prev, cities: workingCities }));
           }
         } else {
+          const recruitApUpd = resolveAssaultPostActionAp({
+            faction: aiFaction,
+            actionKind: 'non_attack',
+            currentAp: aiRemainingAp,
+            actionCost: 1,
+            sunceStreakThisTurn: aiSunceStreak,
+            absorbedSunceApRecoveredThisTurn: aiAbsorbedSunceRecovered,
+          });
+          aiRemainingAp = recruitApUpd.nextAp;
+          aiSunceStreak = recruitApUpd.nextSunceStreak;
+          aiForceBreakAfterStep = recruitApUpd.forceEndTurn;
           const rec = executeRecruit(workingCities, plan.cityId, startSnap.scenarioId, {
             taipingTomeHolder: workingTaipingHolder,
             absorbedTraits: workingAbsorbedTraits,
@@ -1937,12 +2224,17 @@ export default function App() {
             guaranteedGreatFireFaction: workingGreatFireFaction,
             luzhiSurrenderGranted: workingLuzhiSurrenderGranted,
             absorbedTraits: workingAbsorbedTraits,
+            conquestGrowthStacks: workingConquestStacks,
             unbrokenDefenseStreak: workingStreak,
             lostCitySinceLastTurn: workingLost,
             isAiTurn: false,
             activeAiFaction: null,
           }));
           return;
+        }
+
+        if (aiForceBreakAfterStep) {
+          break;
         }
       }
     }
@@ -2022,6 +2314,15 @@ export default function App() {
     );
 
     if (ambushCheck.triggered && ambushCheck.betrayedCityId && ambushCheck.eventModal) {
+      const preAmbushCities = workingCities;
+      const preBetrayedIds = ambushCheck.betrayedCityIds ?? [ambushCheck.betrayedCityId];
+      const lostCitiesFromAmbush = preBetrayedIds.filter(
+        (bid) => preAmbushCities[bid]?.owner === playerFaction
+      ).length;
+      if (lostCitiesFromAmbush > 0) {
+        workingPlayerCitiesLost += lostCitiesFromAmbush;
+        setPlayerCitiesLost(workingPlayerCitiesLost);
+      }
       workingCities = ambushCheck.cities;
       nextAmbushSpawned = true;
       nextAmbushTarget = ambushCheck.victimFaction ?? null;
@@ -2170,6 +2471,16 @@ export default function App() {
     const finalOutcome = checkOutcome(workingCities, playerFaction);
     const counts = countTerritories(workingCities);
     if (finalOutcome === 'victory') {
+      recordVictoryAchievements({
+        scenarioId: startSnap.scenarioId,
+        turn: nextTurn,
+        rank: calculateVictoryRank(nextTurn).rank,
+        firesUsed: startSnap.stats.firesUsed,
+        citiesLost: workingPlayerCitiesLost,
+        lubuDefeated:
+          workingAmbushDefeated ||
+          hasDefeatedAmbush(nextAmbushSpawned, workingCities, ambushFaction),
+      });
       sound.playFanfare(0.5);
       playVoice(playerFaction, 'unify', UNIFY_VOICE_DELAY_MS);
     }
@@ -2223,6 +2534,10 @@ export default function App() {
       pendingYellowTurbanSurrender: workingPendingYtSurrender,
       luzhiSurrenderGranted: workingLuzhiSurrenderGranted,
       absorbedTraits: workingAbsorbedTraits,
+      conquestGrowthStacks: workingConquestStacks,
+      sunceStreakThisTurn: 0,
+      absorbedSunceApRecoveredThisTurn: false,
+      sunceAutoEndTurnPending: false,
       isAiTurn: false,
       activeAiFaction: null,
       pendingEvent: finalOutcome ? null : pendingEvent,
@@ -2234,17 +2549,42 @@ export default function App() {
     }));
   }, [showBattleCutIn, spawnArrow, spawnBurst, triggerLordReaction, triggerLubuReaction, triggerShake]);
 
+  // Sun Ce [강습] automatic immediate turn-end after failed attack or non-attack action
+  useEffect(() => {
+    if (
+      !state.sunceAutoEndTurnPending ||
+      state.phase !== 'playing' ||
+      state.isAiTurn ||
+      state.pendingEvent ||
+      state.pendingRelics.length > 0
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void handleEndTurn();
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [
+    handleEndTurn,
+    state.isAiTurn,
+    state.pendingEvent,
+    state.pendingRelics.length,
+    state.phase,
+    state.sunceAutoEndTurnPending,
+  ]);
+
   const handleRequestEndTurn = useCallback(() => {
     const cur = stateRef.current;
     if (
       cur.phase !== 'playing' ||
       cur.isAiTurn ||
+      cur.sunceAutoEndTurnPending ||
       cur.pendingEvent ||
       cur.pendingRelics.length > 0
     ) {
       return;
     }
-    if (cur.ap > 0) {
+    if (cur.ap > 0 && cur.playerFaction !== 'sunce') {
       sound.playClick();
       setShowEndTurnConfirm(true);
       return;
@@ -2265,6 +2605,10 @@ export default function App() {
       if (e.key === 'Escape') {
         if (showUpdates) {
           setShowUpdates(false);
+          return;
+        }
+        if (showCodex) {
+          setShowCodex(false);
           return;
         }
         if (showEndTurnConfirm) {
@@ -2308,6 +2652,7 @@ export default function App() {
         cur.pendingRelics.length === 0 &&
         !showRules &&
         !showHallOfFame &&
+        !showCodex &&
         !showEndTurnConfirm &&
         !showUpdates
       ) {
@@ -2322,6 +2667,7 @@ export default function App() {
   }, [
     handleConfirmRelicModal,
     handleRequestEndTurn,
+    showCodex,
     showEndTurnConfirm,
     showHallOfFame,
     showRules,
@@ -2376,7 +2722,8 @@ export default function App() {
         <SplashScreen
           onProceed={handleProceedFromSplash}
           hasUnreadUpdate={unreadUpdates}
-          disableKeyboardProceed={showUpdates}
+          disableKeyboardProceed={showUpdates || showCodex}
+          onOpenCodex={() => setShowCodex(true)}
           onOpenUpdates={() => {
             setShowUpdates(true);
             markUpdatesSeen();
@@ -2390,6 +2737,7 @@ export default function App() {
             onEnterLobby={handleEnterLobbyFromUpdates}
           />
         )}
+        {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
       </>
     );
   }
@@ -2413,6 +2761,10 @@ export default function App() {
           onStart={handleStartGame}
           onBackToSplash={handleBackToSplash}
           hasUnreadUpdate={unreadUpdates}
+          onOpenCodex={() => {
+            sound.playClick();
+            setShowCodex(true);
+          }}
           onOpenUpdates={() => {
             sound.playClick();
             setShowUpdates(true);
@@ -2431,6 +2783,7 @@ export default function App() {
             onEnterLobby={() => setShowUpdates(false)}
           />
         )}
+        {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
         {showHallOfFame && (
           <HallOfFameModal
             recentEntry={recentHofEntry}
@@ -2560,8 +2913,22 @@ export default function App() {
             })()}
           </div>
 
-          {/* Right: Hall of Fame + Compact Utility Icon Buttons */}
+          {/* Right: Codex + Hall of Fame + Compact Utility Icon Buttons */}
           <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-3">
+            <button
+              type="button"
+              onClick={() => {
+                sound.playClick();
+                setShowCodex(true);
+              }}
+              aria-label="삼국 도감 보기"
+              title="삼국 도감"
+              data-testid="hud-codex"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-[#7c6536] bg-[#31281d] px-2.5 text-xs font-bold text-[#f3dca2] transition-colors hover:bg-[#433627] whitespace-nowrap"
+            >
+              <BookMarked className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">삼국 도감</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -2647,6 +3014,9 @@ export default function App() {
         taipingTomeHolder={state.taipingTomeHolder}
         guaranteedGreatFireFaction={state.guaranteedGreatFireFaction}
         absorbedTraits={state.absorbedTraits}
+        conquestGrowthStacks={state.conquestGrowthStacks}
+        sunceStreakThisTurn={state.sunceStreakThisTurn}
+        absorbedSunceApRecoveredThisTurn={state.absorbedSunceApRecoveredThisTurn}
         wolfGlanceActive={state.wolfGlanceActive}
         unbrokenDefenseStreak={state.unbrokenDefenseStreak}
       />
@@ -2673,6 +3043,7 @@ export default function App() {
             redHareHalberdHolder={state.redHareHalberdHolder}
             guaranteedGreatFireFaction={state.guaranteedGreatFireFaction}
             absorbedTraits={state.absorbedTraits}
+            conquestGrowthStacks={state.conquestGrowthStacks}
             selectedCityId={state.selectedCityId}
             commandMode={state.commandMode}
             marchRatio={state.marchRatio}
@@ -2701,7 +3072,10 @@ export default function App() {
             taipingTomeHolder={state.taipingTomeHolder}
             guaranteedGreatFireFaction={state.guaranteedGreatFireFaction}
             absorbedTraits={state.absorbedTraits}
-            isAiTurn={state.isAiTurn}
+            conquestGrowthStacks={state.conquestGrowthStacks}
+            sunceStreakThisTurn={state.sunceStreakThisTurn}
+            absorbedSunceApRecoveredThisTurn={state.absorbedSunceApRecoveredThisTurn}
+            isAiTurn={state.isAiTurn || state.sunceAutoEndTurnPending}
             activeAiFaction={state.activeAiFaction}
             chronicle={state.chronicle}
             onRecruit={handleRecruit}
@@ -2757,6 +3131,8 @@ export default function App() {
             lubuSpawned={state.lubuSpawned}
             lubuDefeated={state.lubuDefeated}
             stats={state.stats}
+            acquiredRelics={matchAcquiredRelics}
+            citiesLost={playerCitiesLost}
             hasRegisteredHof={hasRegisteredHof}
             onRegisteredHof={(entry) => {
               setHasRegisteredHof(true);
@@ -2767,6 +3143,9 @@ export default function App() {
             onReturnLobby={handleReturnLobby}
           />
         )}
+
+      {/* Three Kingdoms Codex Modal */}
+      {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
 
       {/* Hall of Fame Modal */}
       {showHallOfFame && (

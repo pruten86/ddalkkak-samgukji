@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ABSORBED_SUNJIAN_ATTACK_LOSS_REDUCTION,
+  ABSORBED_SUNJIAN_MILITIA_FLOOR,
   ALL_CITY_IDS,
+  AUTO_RECRUIT_CITY_CAP,
   FACTIONS,
   INITIAL_CITIES,
   LUZHI_CITY_TROOP_CAP,
   LUZHI_MAIN_TROOPS,
   LUZHI_VANGUARD_TROOPS,
+  SUNJIAN_ATTACK_LOSS_REDUCTION,
+  SUNJIAN_MILITIA_FLOOR,
   getHallOfFameFactionLabel,
   getScenarioFactionColor,
   getScenarioFactionLabel,
@@ -34,6 +39,7 @@ import {
   createInitialGameState,
   createRedHareHalberdModal,
   distributeCappedCityBonus,
+  estimatePostCaptureTroops,
   executeFireAttack,
   executeLuzhiAiFire,
   executeMarchOrTransport,
@@ -45,6 +51,7 @@ import {
   formatTaipingTomeAiLog,
   formatYellowTurbanDefeatSurrenderLog,
   getAiMaxActions,
+  getAttackLossReduction,
   getAttackMultiplier,
   getBaseTurnAp,
   getCombatForecast,
@@ -56,6 +63,9 @@ import {
   getMinGarrisonTroops,
   getRecruitAmount,
   getSendTroops,
+  getSunceAttackBonus,
+  getTigerDefenseMilitia,
+  getTigerMilitiaFloor,
   getTransportApCost,
   hasAbsorbedTrait,
   hasDefeatedAmbush,
@@ -64,8 +74,10 @@ import {
   isGrandOffensiveTurn,
   isMajorEliminationReward,
   planAiAction,
+  recordConquestGrowthOnCapture,
   recordWolfGlanceBattleLoss,
   reserveVictoryBonusAp,
+  resolveAssaultPostActionAp,
   resolveCombat,
   resolveImperialSealInheritance,
   resolveLuzhiDefeatSurrender,
@@ -644,14 +656,19 @@ test('new playable faction passives: Dong Zhuo plunder & recruit -15%, Yuan Shao
   assert.equal(dzAttack.cities.luoyang.owner, 'dongzhuo');
   assert.equal(dzAttack.cities.luoyang.troops, dzAttack.battle.remainingTroops + 15 + 10);
 
-  // 2. Yuan Shao [명문]: every owned city gains +5 troops at end of round (capped at +40 total)
+  // 2. Yuan Shao [명문]: owned cities below AUTO_RECRUIT_CITY_CAP gain +5 troops at end of round (capped at +40 total)
   const citiesYs = createInitialCities('anti_dongzhuo');
+  citiesYs.ye.troops = 30;
+  citiesYs.beiping.troops = 35;
   citiesYs.xuchang.owner = 'yuanshao';
   citiesYs.xuchang.troops = 40;
+  citiesYs.xiapi.owner = 'yuanshao';
+  citiesYs.xiapi.troops = AUTO_RECRUIT_CITY_CAP + 7; // owned city above cap -> +0 auto-recruit
   const ysGrowth = applyEndOfRoundGrowth(citiesYs);
-  assert.equal(ysGrowth.cities.ye.troops, 75);
-  assert.equal(ysGrowth.cities.beiping.troops, 60);
+  assert.equal(ysGrowth.cities.ye.troops, 35);
+  assert.equal(ysGrowth.cities.beiping.troops, 40);
   assert.equal(ysGrowth.cities.xuchang.troops, 45);
+  assert.equal(ysGrowth.cities.xiapi.troops, AUTO_RECRUIT_CITY_CAP + 7);
   assert.equal(ysGrowth.yuanshaoBonusCities.length, 3);
 
   // 3. Sun Jian [맹호]: atk 1.15 vs rivals, 1.25 (+25%) vs neutral cities, minimum garrison 1 instead of 5
@@ -725,11 +742,26 @@ test('new playable faction passives: Dong Zhuo plunder & recruit -15%, Yuan Shao
   assert.equal(sjTransport.cities.changsha.troops, 1);
   assert.equal(sjTransport.cities.chaisang.troops, 59);
 
-  // 4. Sun Ce [강습]: atk 1.25, def 0.90 (-10%, cleanly offset by +10% Imperial Seal), fire costs 1 AP
-  assert.equal(getAttackMultiplier('sunce'), 1.25);
-  assert.equal(getDefenseMultiplier('sunce', false), 0.9);
-  assert.ok(Math.abs(getDefenseMultiplier('sunce', true) - 1.0) < 1e-6);
-  assert.ok(Math.abs(getDefenseMultiplier('sunce', false, false, 0.1, true) - 1.0) < 1e-6);
+  // 4. Sun Ce [강습]: base atk 1.0, base def 1.0 (glass-cannon -10% removed), min garrison 5, +4% per capture up to +28%
+  assert.equal(getAttackMultiplier('sunce'), 1.0);
+  assert.equal(
+    getAttackMultiplier('sunce', {
+      scenarioId: 'warlords_195',
+      conquestGrowthStacks: { sunce: 3 },
+    }),
+    1.12
+  );
+  assert.equal(
+    getAttackMultiplier('sunce', {
+      scenarioId: 'warlords_195',
+      conquestGrowthStacks: { sunce: 9 },
+    }),
+    1.28
+  );
+  assert.equal(getMinGarrisonTroops('sunce', 'warlords_195'), 5);
+  assert.equal(getDefenseMultiplier('sunce', false), 1.0);
+  assert.ok(Math.abs(getDefenseMultiplier('sunce', true) - 1.1) < 1e-6);
+  assert.ok(Math.abs(getDefenseMultiplier('sunce', false, false, 0.1, true) - 1.1) < 1e-6);
   assert.equal(getFireApCost('sunce', 0), 1);
   assert.equal(canUseFireAttack('sunce', 0, 0, 1), false);
   assert.equal(canUseFireAttack('sunce', 1, 0, 1), true);
@@ -973,14 +1005,14 @@ test('195 Imperial Seal permanently transfers on holder elimination (player or A
   // Wei base def 1.0 + Luoyang +0.10 + Imperial Seal +0.10 = 1.20 -> defensePower = 120
   assert.ok(Math.abs(combatWithSeal.defensePower - 120) < 1e-6);
 
-  // Sun Ce with Imperial Seal on non-capital city: 0.90 + 0.10 = 1.00 defense!
+  // Sun Ce with Imperial Seal on non-capital city: 1.00 + 0.10 = 1.10 defense!
   const sunceCity = { ...killYuanShu.cities.jianye, owner: 'sunce' as const, troops: 100 };
   const sunceSealDef = resolveCombat('hefei', 'wei', 100, sunceCity, () => 0.5, {
     playerFaction: 'sunce',
     scenarioId: 'warlords_195',
     imperialSealHolder: 'sunce',
   });
-  assert.ok(Math.abs(sunceSealDef.defensePower - 100) < 1e-6);
+  assert.ok(Math.abs(sunceSealDef.defensePower - 110) < 1e-6);
 
   const growthCities = createInitialCities('warlords_195');
   growthCities.luoyang.owner = 'wei';
@@ -1427,21 +1459,21 @@ test('Original 3 scenarios preserve single imperial capital Luoyang (+20/turn, +
     // Give a non-neutral faction luoyang, chengdu, xuchang, jianye
     const holder = cfg.majorFactions[0];
     cities.luoyang.owner = holder;
-    cities.luoyang.troops = 50;
+    cities.luoyang.troops = 20;
     cities.chengdu.owner = holder;
-    cities.chengdu.troops = 50;
+    cities.chengdu.troops = 20;
     cities.xuchang.owner = holder;
-    cities.xuchang.troops = 50;
+    cities.xuchang.troops = 20;
     cities.jianye.owner = holder;
-    cities.jianye.troops = 50;
+    cities.jianye.troops = 20;
 
     const growth = applyEndOfRoundGrowth(cities, sid);
-    // Only luoyang receives +20 capital supply (account for yuanshao +5 in anti_dongzhuo if holder === 'yuanshao')
+    // Only luoyang receives +20 capital supply (account for yuanshao +5 if holder === 'yuanshao')
     const extraPerCity = holder === 'yuanshao' ? 5 : 0;
-    assert.equal(growth.cities.luoyang.troops, 50 + 20 + extraPerCity);
-    assert.equal(growth.cities.chengdu.troops, 50 + extraPerCity);
-    assert.equal(growth.cities.xuchang.troops, 50 + extraPerCity);
-    assert.equal(growth.cities.jianye.troops, 50 + extraPerCity);
+    assert.equal(growth.cities.luoyang.troops, 20 + 20 + extraPerCity);
+    assert.equal(growth.cities.chengdu.troops, 20 + extraPerCity);
+    assert.equal(growth.cities.xuchang.troops, 20 + extraPerCity);
+    assert.equal(growth.cities.jianye.troops, 20 + extraPerCity);
     assert.equal(growth.luoyangBonusRecipient, holder);
     assert.deepEqual(growth.capitalBonusCities, [
       { cityId: 'luoyang', owner: holder, amount: 20 },
@@ -2515,7 +2547,7 @@ test('Yuan Shao [명문] +5/city with +40 total cap distributes floor(40/count) 
   ];
   for (const id of ALL_CITY_IDS) {
     eightCities[id].owner = ys8Ids.includes(id) ? 'yuanshao' : 'neutral';
-    eightCities[id].troops = 50;
+    eightCities[id].troops = 30;
   }
   const res8 = distributeCappedCityBonus(eightCities, 'yuanshao', 5, 40);
   assert.equal(res8.length, 8);
@@ -2524,21 +2556,21 @@ test('Yuan Shao [명문] +5/city with +40 total cap distributes floor(40/count) 
     40
   );
   for (const id of ys8Ids) {
-    assert.equal(eightCities[id].troops, 55);
+    assert.equal(eightCities[id].troops, 35);
   }
 
-  // 11 cities: floor(40 / 11) = 3, remainder 7 -> 7 lowest-troop cities get +4, 4 highest get +3 (= 40 total)
+  // 11 non-capital cities below cap: floor(40 / 11) = 3, remainder 7 -> 7 lowest-troop cities get +4, 4 highest get +3 (= 40 total)
   const elevenCities = createInitialCities('anti_dongzhuo');
-  const ys11Ids = ALL_CITY_IDS.slice(0, 11);
-  for (let i = 0; i < ALL_CITY_IDS.length; i += 1) {
-    const id = ALL_CITY_IDS[i];
-    if (i < 11) {
-      elevenCities[id].owner = 'yuanshao';
-      elevenCities[id].troops = 30 + i * 5; // strictly ascending
-    } else {
-      elevenCities[id].owner = 'neutral';
-      elevenCities[id].troops = 40;
-    }
+  const nonCapitalIds = ALL_CITY_IDS.filter((id) => id !== 'luoyang');
+  const ys11Ids = nonCapitalIds.slice(0, 11);
+  for (const id of ALL_CITY_IDS) {
+    elevenCities[id].owner = 'neutral';
+    elevenCities[id].troops = 40;
+  }
+  for (let i = 0; i < ys11Ids.length; i += 1) {
+    const id = ys11Ids[i];
+    elevenCities[id].owner = 'yuanshao';
+    elevenCities[id].troops = 10 + i * 3; // 10..40, strictly ascending and well below AUTO_RECRUIT_CITY_CAP
   }
   const growth11 = applyEndOfRoundGrowth(elevenCities, 'anti_dongzhuo');
   const ysEntries11 = growth11.yuanshaoCityBonuses.filter((e) => !e.isAbsorbed);
@@ -2549,21 +2581,20 @@ test('Yuan Shao [명문] +5/city with +40 total cap distributes floor(40/count) 
   );
   for (let i = 0; i < 11; i += 1) {
     const id = ys11Ids[i];
-    const capitalSupply = id === 'luoyang' ? 20 : 0;
     const expectedBonus = i < 7 ? 4 : 3;
     assert.equal(
       growth11.cities[id].troops,
-      30 + i * 5 + capitalSupply + expectedBonus,
+      10 + i * 3 + expectedBonus,
       `City index ${i} (${id}) expected +${expectedBonus}`
     );
   }
 
-  // 15 cities: floor(40 / 15) = 2, remainder 10 -> total added by [명문] is exact 40
+  // 15 cities below cap: floor(40 / 15) = 2, remainder 10 -> total added by [명문] is exact 40
   const fifteenCities = createInitialCities('warlords_195');
   for (let i = 0; i < ALL_CITY_IDS.length; i += 1) {
     const id = ALL_CITY_IDS[i];
     fifteenCities[id].owner = 'yuanshao';
-    fifteenCities[id].troops = 100 - i;
+    fifteenCities[id].troops = 40 - i; // 40..26, all < AUTO_RECRUIT_CITY_CAP
   }
   const res15 = distributeCappedCityBonus(fifteenCities, 'yuanshao', 5, 40);
   assert.equal(res15.length, 15);
@@ -2794,11 +2825,11 @@ test('4 historical scenarios major warlord legacy absorption transfers all 10 tr
   assert.deepEqual(chaosNoLegacy.newlyAcquired, []);
 
   // Verify all 10 absorbed trait mechanical effects:
-  // 1) [+명문] yuanshao: +4/city capped at +32
+  // 1) [+명문] yuanshao: +4/city capped at +32 (for cities below AUTO_RECRUIT_CITY_CAP)
   const dzWithYs = createInitialCities('anti_dongzhuo');
   for (let i = 0; i < 10; i += 1) {
     dzWithYs[ALL_CITY_IDS[i]].owner = 'dongzhuo';
-    dzWithYs[ALL_CITY_IDS[i]].troops = 50;
+    dzWithYs[ALL_CITY_IDS[i]].troops = 20;
   }
   for (let i = 10; i < 15; i += 1) {
     dzWithYs[ALL_CITY_IDS[i]].owner = 'sunjian';
@@ -2859,7 +2890,7 @@ test('4 historical scenarios major warlord legacy absorption transfers all 10 tr
     4
   );
 
-  // 4) [+패도] wei (+10% atk) & 5) [+강습] sunce (+15% atk)
+  // 4) [+패도] wei (+10% atk) & 5) [+강습] sunce (+2% atk per capture up to +14%)
   assert.equal(
     getAttackMultiplier('shu', {
       scenarioId: 'three_kingdoms',
@@ -2871,8 +2902,17 @@ test('4 historical scenarios major warlord legacy absorption transfers all 10 tr
     getAttackMultiplier('wei', {
       scenarioId: 'warlords_195',
       absorbedTraits: { wei: ['sunce'] },
+      conquestGrowthStacks: { wei: 0 },
     }),
-    1.3
+    1.15
+  );
+  assert.equal(
+    getAttackMultiplier('wei', {
+      scenarioId: 'warlords_195',
+      absorbedTraits: { wei: ['sunce'] },
+      conquestGrowthStacks: { wei: 7 },
+    }),
+    1.29
   );
 
   // 6) [+인덕] shu (+20% recruit: Wei 1.0 -> 1.2 => 42 troops)
@@ -2926,8 +2966,452 @@ test('4 historical scenarios major warlord legacy absorption transfers all 10 tr
   );
 });
 
+test('Sun Jian [맹호] victorious march attack loss reduction (40%) keeps 100% surviving troops in captured city with zero rearguard return', () => {
+  assert.equal(getAttackLossReduction('sunjian', 'anti_dongzhuo'), SUNJIAN_ATTACK_LOSS_REDUCTION);
+  assert.equal(getAttackLossReduction('dongzhuo', 'anti_dongzhuo'), 0);
 
+  // 1) Successful neutral capture at 95% total offensive:
+  // 100% of surviving troops stay in conquered city (+10 neutral pioneer bonus), origin keeps exact unsent troops (no rearguard return)
+  const citiesWin = createInitialCities('anti_dongzhuo');
+  citiesWin.changsha.owner = 'sunjian';
+  citiesWin.changsha.troops = 70; // 95% sends 66, leaves 4
+  citiesWin.jiangling.owner = 'neutral';
+  citiesWin.jiangling.troops = 40;
 
+  // Baseline without loss reduction: sent=66, atk=66*1.25=82.5, def=40 => rawLoss = round(66 * 40 / 82.5) = 32
+  // With 40% reduction: losses = round(32 * 0.6) = 19 (saved 13 troops), remaining = 47, captured city = 47 + 10 = 57
+  const winRes = executeMarchOrTransport(
+    citiesWin,
+    'changsha',
+    'jiangling',
+    0.95,
+    () => 0.5,
+    { scenarioId: 'anti_dongzhuo' }
+  );
+  assert.ok(winRes && winRes.kind === 'battle' && winRes.battle?.attackerWon);
+  assert.equal(winRes.sentTroops, 66);
+  assert.equal(winRes.sentTroops - winRes.battle.remainingTroops, 19);
+  assert.equal(winRes.battle.lossSaved, 13);
+  assert.equal(winRes.battle.remainingTroops, 47);
+  assert.equal('rearguardReturnTroops' in winRes.battle, false);
+  assert.equal(winRes.cities.changsha.troops, 4); // exact 70 - 66 = 4 (no rearguard return)
+  assert.equal(winRes.cities.jiangling.owner, 'sunjian');
+  assert.equal(winRes.cities.jiangling.troops, 57); // 47 surviving + 10 pioneer bonus
 
+  // When origin has 20 troops and sends 95% (19 sent, 1 left), origin stays at 1 real troop
+  const citiesAllIn = createInitialCities('anti_dongzhuo');
+  citiesAllIn.changsha.owner = 'sunjian';
+  citiesAllIn.changsha.troops = 20; // 95% sends 19, leaves 1
+  citiesAllIn.jiangling.owner = 'dongzhuo';
+  citiesAllIn.jiangling.troops = 10;
+  const allInRes = executeMarchOrTransport(
+    citiesAllIn,
+    'changsha',
+    'jiangling',
+    0.95,
+    () => 0.5,
+    { scenarioId: 'anti_dongzhuo' }
+  );
+  assert.ok(allInRes && allInRes.battle?.attackerWon);
+  assert.equal(allInRes.cities.changsha.troops, 1);
+  assert.equal(allInRes.cities.jiangling.troops, allInRes.battle.remainingTroops);
 
+  // 2) Failed attack: loss reduction does NOT trigger on defeat
+  const citiesFail = createInitialCities('anti_dongzhuo');
+  citiesFail.changsha.owner = 'sunjian';
+  citiesFail.changsha.troops = 12; // 95% sends 11, leaves 1
+  citiesFail.jiangling.owner = 'dongzhuo';
+  citiesFail.jiangling.troops = 90;
 
+  const failRes = executeMarchOrTransport(
+    citiesFail,
+    'changsha',
+    'jiangling',
+    0.95,
+    () => 0.5,
+    { scenarioId: 'anti_dongzhuo' }
+  );
+  assert.ok(failRes && failRes.kind === 'battle' && failRes.battle && !failRes.battle.attackerWon);
+  assert.equal(failRes.battle.lossSaved, undefined);
+  assert.equal(failRes.cities.changsha.troops, 1);
+
+  // 3) estimatePostCaptureTroops matches deterministic victorious remaining troops (47, before +10 pioneer supply)
+  const estimated = estimatePostCaptureTroops('sunjian', 66, citiesWin.jiangling, {
+    scenarioId: 'anti_dongzhuo',
+  });
+  assert.equal(estimated, 47);
+});
+
+test('Sun Jian [맹호] non-counted defense militia floor (20) guarantees 20 defense without inflating troop totals, marchable troops, or score', () => {
+  assert.equal(getTigerMilitiaFloor('sunjian', 'anti_dongzhuo'), SUNJIAN_MILITIA_FLOOR);
+  assert.equal(getTigerMilitiaFloor('dongzhuo', 'anti_dongzhuo'), 0);
+
+  const cities = createInitialCities('anti_dongzhuo');
+  for (const id of ALL_CITY_IDS) {
+    cities[id].owner = 'neutral';
+    cities[id].troops = 40;
+  }
+  cities.changsha.owner = 'sunjian';
+  cities.changsha.troops = 1; // 1 real troop -> 19 non-counted militia (= 20 defense)
+  cities.chaisang.owner = 'sunjian';
+  cities.chaisang.troops = 12; // 12 real troops -> 8 non-counted militia (= 20 defense)
+  cities.kuaiji.owner = 'sunjian';
+  cities.kuaiji.troops = 20; // >= 20 real troops -> 0 militia
+
+  assert.equal(getTigerDefenseMilitia(cities.changsha, 'anti_dongzhuo'), 19);
+  assert.equal(getTigerDefenseMilitia(cities.chaisang, 'anti_dongzhuo'), 8);
+  assert.equal(getTigerDefenseMilitia(cities.kuaiji, 'anti_dongzhuo'), 0);
+
+  // Non-counted militia NEVER inflate total faction troops, marchable troops, or Hall of Fame score
+  assert.equal(countTotalTroops(cities, 'sunjian'), 1 + 12 + 20);
+  assert.equal(getSendTroops(cities.changsha.troops, 0.95, 'sunjian'), 0); // 1 real troop cannot march
+  assert.equal(getSendTroops(cities.chaisang.troops, 0.95, 'sunjian'), 11); // leaves 1 real troop
+  const scoreWithReal33 = calculateAchievementScore(10, countTotalTroops(cities, 'sunjian'), false);
+  const scoreWithInflated60 = calculateAchievementScore(10, 60, false);
+  assert.equal(scoreWithReal33.troopBonus, 33);
+  assert.ok(scoreWithReal33.totalScore < scoreWithInflated60.totalScore);
+
+  // Combat forecast reflects the 20 defense floor:
+  // Yuan Shao sending 15 troops (80% of 20) vs Changsha (1 real + 19 militia = 20 defense): 15 / 20 = 0.75 -> '열세'
+  cities.jiangling.owner = 'yuanshao';
+  cities.jiangling.troops = 20;
+  assert.equal(
+    getCombatForecast(cities.jiangling, cities.changsha, 0.8, { scenarioId: 'anti_dongzhuo' }),
+    '열세'
+  );
+
+  // Case A: Repelled attack against 1 real troop + 19 militia = 20 defense:
+  // Attacker sends 15 -> totalDefLosses = round(20 * 15 / 20) = 15 <= 19 militia!
+  // Militia absorbs all 15 casualties and vanishes after combat -> Changsha remains at exact 1 real troop!
+  const repelled1 = executeMarchOrTransport(
+    cities,
+    'jiangling',
+    'changsha',
+    0.8,
+    () => 0.5,
+    { scenarioId: 'anti_dongzhuo' }
+  );
+  assert.ok(repelled1 && repelled1.battle && !repelled1.battle.attackerWon);
+  assert.equal(repelled1.battle.reliefMilitiaTroops, 19);
+  assert.equal(repelled1.cities.changsha.troops, 1);
+
+  // Case B: Repelled attack against 12 real troops + 8 militia = 20 defense:
+  // Attacker sends 15 -> totalDefLosses = 15 > 8 militia -> excess 7 deducted from 12 real troops -> 5 real troops remain
+  cities.hefei.owner = 'yuanshao';
+  cities.hefei.troops = 20; // 80% sends 15
+  const repelled12 = executeMarchOrTransport(
+    cities,
+    'hefei',
+    'chaisang',
+    0.8,
+    () => 0.5,
+    { scenarioId: 'anti_dongzhuo' }
+  );
+  assert.ok(repelled12 && repelled12.battle && !repelled12.battle.attackerWon);
+  assert.equal(repelled12.battle.reliefMilitiaTroops, 8);
+  assert.equal(repelled12.cities.chaisang.troops, 5);
+});
+
+test('Absorbed [+맹호] (20% loss reduction & 10 militia floor) and Yuan Shao [명문]/[+명문] per-city auto-recruit cap (48) work end-to-end', () => {
+  const absorbedTiger = { yuanshao: ['sunjian'] };
+  assert.equal(
+    getAttackLossReduction('yuanshao', 'anti_dongzhuo', absorbedTiger),
+    ABSORBED_SUNJIAN_ATTACK_LOSS_REDUCTION
+  );
+  assert.equal(
+    getTigerMilitiaFloor('yuanshao', 'anti_dongzhuo', absorbedTiger),
+    ABSORBED_SUNJIAN_MILITIA_FLOOR
+  );
+
+  // 1) Absorbed [+맹호]: 20% victorious attack loss reduction & 10 non-counted defense militia floor
+  const cities = createInitialCities('anti_dongzhuo');
+  for (const id of ALL_CITY_IDS) {
+    cities[id].owner = 'neutral';
+    cities[id].troops = 40;
+  }
+  cities.ye.owner = 'yuanshao';
+  cities.ye.troops = 60; // 95% sends 57, leaves 3
+  cities.xiapi.owner = 'neutral';
+  cities.xiapi.troops = 30;
+
+  const winRes = executeMarchOrTransport(cities, 'ye', 'xiapi', 0.95, () => 0.5, {
+    scenarioId: 'anti_dongzhuo',
+    absorbedTraits: absorbedTiger,
+  });
+  assert.ok(winRes && winRes.battle?.attackerWon);
+  assert.ok((winRes.battle.lossSaved ?? 0) > 0);
+  assert.equal(winRes.cities.ye.troops, 3); // no rearguard return
+
+  cities.ye.troops = 2; // 2 real + 8 militia = 10 defense floor
+  assert.equal(getTigerDefenseMilitia(cities.ye, 'anti_dongzhuo', absorbedTiger), 8);
+  cities.ye.troops = 10; // at floor -> 0 militia
+  assert.equal(getTigerDefenseMilitia(cities.ye, 'anti_dongzhuo', absorbedTiger), 0);
+
+  // 2) Yuan Shao [명문] & absorbed [+명문] per-city auto-recruit cap (48):
+  // < 48 clamps to 48, >= 48 receives +0, while manual recruit & allied transport exceed 48 normally!
+  const capCities = createInitialCities('anti_dongzhuo');
+  for (const id of ALL_CITY_IDS) {
+    capCities[id].owner = 'neutral';
+    capCities[id].troops = 40;
+  }
+  capCities.beiping.owner = 'yuanshao';
+  capCities.beiping.troops = AUTO_RECRUIT_CITY_CAP - 3; // 45 -> clamps at 48 (+3)
+  capCities.ye.owner = 'yuanshao';
+  capCities.ye.troops = AUTO_RECRUIT_CITY_CAP; // 48 -> +0
+  capCities.xiapi.owner = 'yuanshao';
+  capCities.xiapi.troops = AUTO_RECRUIT_CITY_CAP + 12; // 60 -> +0
+
+  capCities.changan.owner = 'dongzhuo';
+  capCities.changan.troops = AUTO_RECRUIT_CITY_CAP - 2; // 46 -> clamps at 48 (+2 via [+명문])
+  capCities.hanzhong.owner = 'dongzhuo';
+  capCities.hanzhong.troops = AUTO_RECRUIT_CITY_CAP + 5; // 53 -> +0
+
+  const grown = applyEndOfRoundGrowth(capCities, 'anti_dongzhuo', null, {
+    dongzhuo: ['yuanshao'],
+  });
+  assert.equal(grown.cities.beiping.troops, AUTO_RECRUIT_CITY_CAP);
+  assert.equal(grown.cities.ye.troops, AUTO_RECRUIT_CITY_CAP);
+  assert.equal(grown.cities.xiapi.troops, AUTO_RECRUIT_CITY_CAP + 12);
+  assert.equal(grown.cities.changan.troops, AUTO_RECRUIT_CITY_CAP);
+  assert.equal(grown.cities.hanzhong.troops, AUTO_RECRUIT_CITY_CAP + 5);
+
+  // Manual recruit exceeds AUTO_RECRUIT_CITY_CAP normally
+  const afterRecruit = executeRecruit(grown.cities, 'ye', 'anti_dongzhuo');
+  assert.ok(afterRecruit.cities.ye.troops > AUTO_RECRUIT_CITY_CAP);
+
+  // Allied transport exceeds AUTO_RECRUIT_CITY_CAP normally
+  const afterTransport = executeMarchOrTransport(
+    grown.cities,
+    'xiapi',
+    'ye',
+    0.5,
+    () => 0.5,
+    { scenarioId: 'anti_dongzhuo' }
+  );
+  assert.ok(afterTransport && afterTransport.kind === 'transport');
+  assert.ok(afterTransport.cities.ye.troops > AUTO_RECRUIT_CITY_CAP);
+
+  // AI Yuan Shao naturally transports troops out of a capped rear city (beiping at 48) toward the front (ye)
+  const aiRear = createInitialCities('anti_dongzhuo');
+  for (const id of ALL_CITY_IDS) {
+    aiRear[id].owner = 'dongzhuo';
+    aiRear[id].troops = 120;
+  }
+  aiRear.beiping.owner = 'yuanshao';
+  aiRear.beiping.troops = AUTO_RECRUIT_CITY_CAP; // 48 (pure rear: only adjacent to allied ye)
+  aiRear.ye.owner = 'yuanshao';
+  aiRear.ye.troops = 48; // frontline facing strong enemies -> cannot attack safely
+  const rearPlan = planAiAction(aiRear, 'yuanshao', null, 'sunjian', 'anti_dongzhuo');
+  assert.equal(rearPlan?.type, 'transport');
+  if (rearPlan?.type === 'transport') {
+    assert.equal(rearPlan.fromId, 'beiping');
+    assert.equal(rearPlan.toId, 'ye');
+  }
+});
+
+test('Sun Ce [강습] conquest growth (+4% up to +28%) & infinite combo AP rules, plus absorbed [+강습] (+2% up to +14% & 1st capture +1 AP) work end-to-end', () => {
+  // 1) Sun Ce conquest growth stacks from 0 -> 7 (+4% each, capped at +28%)
+  let stacks: Record<string, number> = {};
+  for (let i = 1; i <= 9; i += 1) {
+    const res = recordConquestGrowthOnCapture('sunce', 'warlords_195', {}, stacks);
+    stacks = res.nextStacks;
+    if (i <= 7) {
+      assert.equal(res.gainedPct, 4);
+      assert.equal(stacks.sunce, i);
+      assert.equal(res.totalBonusPct, i * 4);
+      assert.equal(res.isNativeSunce, true);
+    } else {
+      assert.equal(res.gainedPct, 0);
+      assert.equal(stacks.sunce, 7);
+      assert.equal(res.totalBonusPct, 28);
+    }
+  }
+  assert.ok(Math.abs(getSunceAttackBonus('sunce', 'warlords_195', {}, stacks) - 0.28) < 1e-6);
+
+  // 2-A) Pre-combo (streak === 0): 2x recruit (2 -> 1 -> 0) and pre-combo failed attack (2 -> 1) deduct 1 AP normally without forcing end-turn
+  const preRecruit1 = resolveAssaultPostActionAp({
+    faction: 'sunce',
+    actionKind: 'non_attack',
+    currentAp: 2,
+    actionCost: 1,
+    hadAbsorbedSunceBefore: false,
+    sunceStreakThisTurn: 0,
+    absorbedSunceApRecoveredThisTurn: false,
+  });
+  assert.equal(preRecruit1.nextAp, 1);
+  assert.equal(preRecruit1.nextSunceStreak, 0);
+  assert.equal(preRecruit1.forceEndTurn, false);
+
+  const preRecruit2 = resolveAssaultPostActionAp({
+    faction: 'sunce',
+    actionKind: 'non_attack',
+    currentAp: preRecruit1.nextAp,
+    actionCost: 1,
+    hadAbsorbedSunceBefore: false,
+    sunceStreakThisTurn: preRecruit1.nextSunceStreak,
+    absorbedSunceApRecoveredThisTurn: false,
+  });
+  assert.equal(preRecruit2.nextAp, 0);
+  assert.equal(preRecruit2.nextSunceStreak, 0);
+  assert.equal(preRecruit2.forceEndTurn, false);
+
+  const preFailFirstAttack = resolveAssaultPostActionAp({
+    faction: 'sunce',
+    actionKind: 'attack_fail',
+    currentAp: 2,
+    actionCost: 1,
+    hadAbsorbedSunceBefore: false,
+    sunceStreakThisTurn: 0,
+    absorbedSunceApRecoveredThisTurn: false,
+  });
+  assert.equal(preFailFirstAttack.nextAp, 1);
+  assert.equal(preFailFirstAttack.nextSunceStreak, 0);
+  assert.equal(preFailFirstAttack.forceEndTurn, false);
+
+  // 2-B) Recruit 1x (2 -> 1) then launch infinite combo captures (1 -> 1 -> 1...), then mid-combo recruit or failed attack forces AP=0 & turn-end
+  const comboStartAfterRecruit = resolveAssaultPostActionAp({
+    faction: 'sunce',
+    actionKind: 'attack_win',
+    currentAp: preRecruit1.nextAp, // 1 AP remaining after 1st recruit
+    actionCost: 1,
+    hadAbsorbedSunceBefore: false,
+    sunceStreakThisTurn: preRecruit1.nextSunceStreak,
+    absorbedSunceApRecoveredThisTurn: false,
+  });
+  assert.equal(comboStartAfterRecruit.nextAp, 1); // AP preserved!
+  assert.equal(comboStartAfterRecruit.nextSunceStreak, 1);
+  assert.equal(comboStartAfterRecruit.forceEndTurn, false);
+
+  const comboContinue = resolveAssaultPostActionAp({
+    faction: 'sunce',
+    actionKind: 'attack_win',
+    currentAp: comboStartAfterRecruit.nextAp,
+    actionCost: 1,
+    hadAbsorbedSunceBefore: false,
+    sunceStreakThisTurn: comboStartAfterRecruit.nextSunceStreak,
+    absorbedSunceApRecoveredThisTurn: false,
+  });
+  assert.equal(comboContinue.nextAp, 1);
+  assert.equal(comboContinue.nextSunceStreak, 2);
+  assert.equal(comboContinue.forceEndTurn, false);
+
+  // Mid-combo recruit immediately resets streak, zeroes AP, and forces end of turn
+  const midComboRecruit = resolveAssaultPostActionAp({
+    faction: 'sunce',
+    actionKind: 'non_attack',
+    currentAp: 2,
+    actionCost: 1,
+    hadAbsorbedSunceBefore: false,
+    sunceStreakThisTurn: 1,
+    absorbedSunceApRecoveredThisTurn: false,
+  });
+  assert.equal(midComboRecruit.nextAp, 0);
+  assert.equal(midComboRecruit.nextSunceStreak, 0);
+  assert.equal(midComboRecruit.forceEndTurn, true);
+
+  // Mid-combo failed attack immediately resets streak, zeroes AP, and forces end of turn
+  const midComboFailAttack = resolveAssaultPostActionAp({
+    faction: 'sunce',
+    actionKind: 'attack_fail',
+    currentAp: 2,
+    actionCost: 1,
+    hadAbsorbedSunceBefore: false,
+    sunceStreakThisTurn: 2,
+    absorbedSunceApRecoveredThisTurn: false,
+  });
+  assert.equal(midComboFailAttack.nextAp, 0);
+  assert.equal(midComboFailAttack.nextSunceStreak, 0);
+  assert.equal(midComboFailAttack.forceEndTurn, true);
+
+  // 2-C) AI Sun Ce uses full 2 AP when no >=1.15 attack exists initially (recruits on step 1, then attacks on step 2!)
+  const aiCities = createInitialCities('warlords_195');
+  for (const id of ALL_CITY_IDS) {
+    aiCities[id].owner = 'wei';
+    aiCities[id].troops = 120;
+  }
+  aiCities.jianye.owner = 'sunce';
+  aiCities.jianye.troops = 50; // 95% sends 45 vs chaisang 50 -> 0.90 < 1.15 (cannot attack yet)
+  aiCities.kuaiji.owner = 'sunce';
+  aiCities.kuaiji.troops = 40;
+  aiCities.chaisang.owner = 'neutral';
+  aiCities.chaisang.troops = 50;
+
+  const step1Plan = planAiAction(aiCities, 'sunce', null, 'wei', 'warlords_195');
+  assert.equal(step1Plan?.type, 'recruit');
+  if (step1Plan?.type === 'recruit') {
+    assert.equal(step1Plan.cityId, 'jianye'); // bolsters strongest frontline city (50 + 35 = 85)
+    const afterStep1Cities = executeRecruit(aiCities, step1Plan.cityId, 'warlords_195').cities;
+    const step1Ap = resolveAssaultPostActionAp({
+      faction: 'sunce',
+      actionKind: 'non_attack',
+      currentAp: 2,
+      actionCost: 1,
+      sunceStreakThisTurn: 0,
+    });
+    assert.equal(step1Ap.nextAp, 1);
+    assert.equal(step1Ap.forceEndTurn, false);
+
+    // Step 2 with 1 AP remaining: Jianye now has 85 troops (80% sends 68 vs 50 = 1.36 >= 1.15) -> attacks!
+    const step2Plan = planAiAction(afterStep1Cities, 'sunce', null, 'wei', 'warlords_195');
+    assert.equal(step2Plan?.type, 'attack');
+  }
+
+  // 3) Absorbed [+강습]: +2% per capture up to +14%, +1 AP on first capture each turn, and ZERO forceEndTurn penalties
+  const absorbed = { wei: ['sunce'] };
+  let weiStacks: Record<string, number> = {};
+  for (let i = 1; i <= 8; i += 1) {
+    const res = recordConquestGrowthOnCapture('wei', 'warlords_195', absorbed, weiStacks);
+    weiStacks = res.nextStacks;
+    if (i <= 7) {
+      assert.equal(res.gainedPct, 2);
+      assert.equal(res.totalBonusPct, i * 2);
+      assert.equal(res.isAbsorbedSunce, true);
+    } else {
+      assert.equal(res.gainedPct, 0);
+      assert.equal(res.totalBonusPct, 14);
+    }
+  }
+  assert.ok(Math.abs(getSunceAttackBonus('wei', 'warlords_195', absorbed, weiStacks) - 0.14) < 1e-6);
+
+  // First capture in a turn costs 1 AP and immediately restores +1 AP -> net 2 AP!
+  const weiFirstCapture = resolveAssaultPostActionAp({
+    faction: 'wei',
+    actionKind: 'attack_win',
+    currentAp: 2,
+    actionCost: 1,
+    hadAbsorbedSunceBefore: true,
+    sunceStreakThisTurn: 0,
+    absorbedSunceApRecoveredThisTurn: false,
+  });
+  assert.equal(weiFirstCapture.nextAp, 2);
+  assert.equal(weiFirstCapture.recoveredAp, true);
+  assert.equal(weiFirstCapture.nextAbsorbedRecovered, true);
+  assert.equal(weiFirstCapture.forceEndTurn, false);
+
+  // Second capture in same turn spends 1 AP normally (no infinite combo)
+  const weiSecondCapture = resolveAssaultPostActionAp({
+    faction: 'wei',
+    actionKind: 'attack_win',
+    currentAp: weiFirstCapture.nextAp,
+    actionCost: 1,
+    hadAbsorbedSunceBefore: true,
+    sunceStreakThisTurn: 0,
+    absorbedSunceApRecoveredThisTurn: weiFirstCapture.nextAbsorbedRecovered,
+  });
+  assert.equal(weiSecondCapture.nextAp, 1);
+  assert.equal(weiSecondCapture.recoveredAp, false);
+  assert.equal(weiSecondCapture.forceEndTurn, false);
+
+  // Non-attack or failed attack with absorbed [+강습] NEVER forces end of turn
+  const weiRecruit = resolveAssaultPostActionAp({
+    faction: 'wei',
+    actionKind: 'non_attack',
+    currentAp: 2,
+    actionCost: 1,
+    hadAbsorbedSunceBefore: true,
+    sunceStreakThisTurn: 0,
+    absorbedSunceApRecoveredThisTurn: false,
+  });
+  assert.equal(weiRecruit.nextAp, 1);
+  assert.equal(weiRecruit.forceEndTurn, false);
+});

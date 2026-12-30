@@ -3,13 +3,17 @@ import {
   ABSORBED_DONGZHUO_PLUNDER_TROOPS,
   ABSORBED_SHU_RECRUIT_BONUS,
   ABSORBED_SIMAYI_DEFENSE_BONUS,
-  ABSORBED_SUNCE_ATTACK_BONUS,
+  ABSORBED_SUNCE_CONQUEST_ATTACK_STEP,
+  ABSORBED_SUNCE_CONQUEST_MAX_STACKS,
   ABSORBED_SUNJIAN_ATTACK_BONUS,
+  ABSORBED_SUNJIAN_ATTACK_LOSS_REDUCTION,
+  ABSORBED_SUNJIAN_MILITIA_FLOOR,
   ABSORBED_WEI_ATTACK_BONUS,
   ABSORBED_WU_DEFENSE_BONUS,
   ABSORBED_YUANSHAO_CITY_BONUS,
   ABSORBED_YUANSHAO_MAX_TOTAL_BONUS,
   ALL_CITY_IDS,
+  AUTO_RECRUIT_CITY_CAP,
   BASE_FIRE_LOSS_RATE,
   BASE_MAX_FIRE_USES,
   BASE_RECRUIT_TROOPS,
@@ -52,6 +56,10 @@ import {
   SIMAYI_WIN_LOSS_REDUCTION,
   SOUTHEAST_WIND_FIRE_BONUS,
   SOUTHEAST_WIND_MAX_FIRE_USES,
+  SUNCE_CONQUEST_ATTACK_STEP,
+  SUNCE_CONQUEST_MAX_STACKS,
+  SUNJIAN_ATTACK_LOSS_REDUCTION,
+  SUNJIAN_MILITIA_FLOOR,
   SUNJIAN_MIN_GARRISON_TROOPS,
   SUNJIAN_NEUTRAL_ATTACK_BONUS,
   WOLF_GLANCE_COUNTER_AP,
@@ -315,6 +323,10 @@ export function createInitialGameState(
     pendingYellowTurbanSurrender: false,
     luzhiSurrenderGranted: false,
     absorbedTraits: {},
+    conquestGrowthStacks: {},
+    sunceStreakThisTurn: 0,
+    absorbedSunceApRecoveredThisTurn: false,
+    sunceAutoEndTurnPending: false,
     pendingRelics: [],
     isAiTurn: false,
     activeAiFaction: null,
@@ -347,6 +359,8 @@ export interface CombatContextOptions {
   taipingTomeHolder?: FactionId | null;
   guaranteedGreatFireFaction?: FactionId | null;
   absorbedTraits?: Record<string, string[]>;
+  conquestGrowthStacks?: Record<string, number>;
+  cities?: Record<CityId, CityState>;
 }
 
 export interface RecruitContextOptions {
@@ -369,6 +383,150 @@ export function getRecruitAmount(
   return Math.round(BASE_RECRUIT_TROOPS * mult);
 }
 
+export function getSunceAttackBonus(
+  faction: FactionId,
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID,
+  absorbedTraits?: Record<string, string[]>,
+  conquestGrowthStacks?: Record<string, number>
+): number {
+  if (faction === 'sunce') {
+    const stacks = Math.min(
+      SUNCE_CONQUEST_MAX_STACKS,
+      Math.max(0, conquestGrowthStacks?.sunce ?? 0)
+    );
+    return Number((stacks * SUNCE_CONQUEST_ATTACK_STEP).toFixed(4));
+  }
+  if (hasAbsorbedTrait(faction, 'sunce', scenarioId, absorbedTraits)) {
+    const stacks = Math.min(
+      ABSORBED_SUNCE_CONQUEST_MAX_STACKS,
+      Math.max(0, conquestGrowthStacks?.[faction] ?? 0)
+    );
+    return Number((stacks * ABSORBED_SUNCE_CONQUEST_ATTACK_STEP).toFixed(4));
+  }
+  return 0;
+}
+
+export function recordConquestGrowthOnCapture(
+  attackerFaction: FactionId,
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID,
+  absorbedTraitsBeforeCapture?: Record<string, string[]>,
+  conquestGrowthStacks: Record<string, number> = {}
+): {
+  nextStacks: Record<string, number>;
+  gainedPct: number;
+  totalBonusPct: number;
+  isNativeSunce: boolean;
+  isAbsorbedSunce: boolean;
+} {
+  if (attackerFaction === 'sunce') {
+    const prev = Math.min(
+      SUNCE_CONQUEST_MAX_STACKS,
+      Math.max(0, conquestGrowthStacks.sunce ?? 0)
+    );
+    const next = Math.min(SUNCE_CONQUEST_MAX_STACKS, prev + 1);
+    const nextStacks = next === prev ? conquestGrowthStacks : { ...conquestGrowthStacks, sunce: next };
+    return {
+      nextStacks,
+      gainedPct: Math.round((next - prev) * SUNCE_CONQUEST_ATTACK_STEP * 100),
+      totalBonusPct: Math.round(next * SUNCE_CONQUEST_ATTACK_STEP * 100),
+      isNativeSunce: true,
+      isAbsorbedSunce: false,
+    };
+  }
+
+  if (hasAbsorbedTrait(attackerFaction, 'sunce', scenarioId, absorbedTraitsBeforeCapture)) {
+    const prev = Math.min(
+      ABSORBED_SUNCE_CONQUEST_MAX_STACKS,
+      Math.max(0, conquestGrowthStacks[attackerFaction] ?? 0)
+    );
+    const next = Math.min(ABSORBED_SUNCE_CONQUEST_MAX_STACKS, prev + 1);
+    const nextStacks =
+      next === prev ? conquestGrowthStacks : { ...conquestGrowthStacks, [attackerFaction]: next };
+    return {
+      nextStacks,
+      gainedPct: Math.round((next - prev) * ABSORBED_SUNCE_CONQUEST_ATTACK_STEP * 100),
+      totalBonusPct: Math.round(next * ABSORBED_SUNCE_CONQUEST_ATTACK_STEP * 100),
+      isNativeSunce: false,
+      isAbsorbedSunce: true,
+    };
+  }
+
+  return {
+    nextStacks: conquestGrowthStacks,
+    gainedPct: 0,
+    totalBonusPct: 0,
+    isNativeSunce: false,
+    isAbsorbedSunce: false,
+  };
+}
+
+export function resolveAssaultPostActionAp(params: {
+  faction: FactionId;
+  actionKind: 'attack_win' | 'attack_fail' | 'non_attack';
+  currentAp: number;
+  actionCost: number;
+  hadAbsorbedSunceBefore?: boolean;
+  sunceStreakThisTurn?: number;
+  absorbedSunceApRecoveredThisTurn?: boolean;
+}): {
+  nextAp: number;
+  nextSunceStreak: number;
+  nextAbsorbedRecovered: boolean;
+  recoveredAp: boolean;
+  forceEndTurn: boolean;
+} {
+  const streak = params.sunceStreakThisTurn ?? 0;
+  const absorbedRecovered = Boolean(params.absorbedSunceApRecoveredThisTurn);
+
+  if (params.faction === 'sunce') {
+    if (params.actionKind === 'attack_win') {
+      return {
+        nextAp: params.currentAp,
+        nextSunceStreak: streak + 1,
+        nextAbsorbedRecovered: absorbedRecovered,
+        recoveredAp: false,
+        forceEndTurn: false,
+      };
+    }
+    // Only force immediate AP=0 & turn-end when already inside an active bonus combo (streak > 0)
+    if (streak > 0) {
+      return {
+        nextAp: 0,
+        nextSunceStreak: 0,
+        nextAbsorbedRecovered: absorbedRecovered,
+        recoveredAp: false,
+        forceEndTurn: true,
+      };
+    }
+    // Pre-combo (0 captures this turn): deduct normal actionCost (e.g. 2 -> 1, 1 -> 0) without forcing turn-end
+    return {
+      nextAp: Math.max(0, params.currentAp - params.actionCost),
+      nextSunceStreak: 0,
+      nextAbsorbedRecovered: absorbedRecovered,
+      recoveredAp: false,
+      forceEndTurn: false,
+    };
+  }
+
+  if (params.hadAbsorbedSunceBefore && params.actionKind === 'attack_win' && !absorbedRecovered) {
+    return {
+      nextAp: Math.max(0, params.currentAp - params.actionCost + 1),
+      nextSunceStreak: streak,
+      nextAbsorbedRecovered: true,
+      recoveredAp: true,
+      forceEndTurn: false,
+    };
+  }
+
+  return {
+    nextAp: Math.max(0, params.currentAp - params.actionCost),
+    nextSunceStreak: streak,
+    nextAbsorbedRecovered: absorbedRecovered,
+    recoveredAp: false,
+    forceEndTurn: false,
+  };
+}
+
 export function getAttackMultiplier(
   faction: FactionId,
   options?: {
@@ -377,6 +535,7 @@ export function getAttackMultiplier(
     hasRedHareHalberd?: boolean;
     scenarioId?: ScenarioId;
     absorbedTraits?: Record<string, string[]>;
+    conquestGrowthStacks?: Record<string, number>;
   }
 ): number {
   const scenarioId = options?.scenarioId ?? DEFAULT_SCENARIO_ID;
@@ -403,9 +562,7 @@ export function getAttackMultiplier(
   if (hasAbsorbedTrait(faction, 'wei', scenarioId, absorbed)) {
     mult += ABSORBED_WEI_ATTACK_BONUS;
   }
-  if (hasAbsorbedTrait(faction, 'sunce', scenarioId, absorbed)) {
-    mult += ABSORBED_SUNCE_ATTACK_BONUS;
-  }
+  mult += getSunceAttackBonus(faction, scenarioId, absorbed, options?.conquestGrowthStacks);
   return Number(mult.toFixed(4));
 }
 
@@ -458,6 +615,64 @@ export function getMinGarrisonTroops(
     return SUNJIAN_MIN_GARRISON_TROOPS;
   }
   return MIN_GARRISON_TROOPS;
+}
+
+/**
+ * Returns the attacker's troop loss reduction ratio on a victorious attack:
+ * - Sun Jian [맹호]: SUNJIAN_ATTACK_LOSS_REDUCTION (e.g. 35%)
+ * - Absorbed [+맹호]: ABSORBED_SUNJIAN_ATTACK_LOSS_REDUCTION (e.g. 20%)
+ * - Sima Yi [낭고]: SIMAYI_WIN_LOSS_REDUCTION (30%)
+ */
+export function getAttackLossReduction(
+  attackerFaction: FactionId,
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID,
+  absorbedTraits?: Record<string, string[]>
+): number {
+  let surviveLossMult = 1.0;
+  if (attackerFaction === 'simayi') {
+    surviveLossMult *= 1 - SIMAYI_WIN_LOSS_REDUCTION;
+  }
+  if (attackerFaction === 'sunjian') {
+    surviveLossMult *= 1 - SUNJIAN_ATTACK_LOSS_REDUCTION;
+  } else if (hasAbsorbedTrait(attackerFaction, 'sunjian', scenarioId, absorbedTraits)) {
+    surviveLossMult *= 1 - ABSORBED_SUNJIAN_ATTACK_LOSS_REDUCTION;
+  }
+  return Number((1 - surviveLossMult).toFixed(4));
+}
+
+/**
+ * Returns the guaranteed minimum defensive troop floor provided by non-counted local militia:
+ * - Native Sun Jian [맹호]: SUNJIAN_MILITIA_FLOOR (e.g. 18)
+ * - Absorbed [+맹호]: ABSORBED_SUNJIAN_MILITIA_FLOOR (e.g. 10)
+ * - Others: 0
+ */
+export function getTigerMilitiaFloor(
+  faction: FactionId,
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID,
+  absorbedTraits?: Record<string, string[]>
+): number {
+  if (faction === 'sunjian') return SUNJIAN_MILITIA_FLOOR;
+  if (hasAbsorbedTrait(faction, 'sunjian', scenarioId, absorbedTraits)) {
+    return ABSORBED_SUNJIAN_MILITIA_FLOOR;
+  }
+  return 0;
+}
+
+/**
+ * Computes non-counted local defense militia filling the shortfall up to the [맹호]/[+맹호] floor
+ * (`floor - defenderCity.troops` when `0 < defenderCity.troops < floor`, else `0`).
+ * Never added to city.troops, faction total troops, marchable troops, or Hall of Fame score;
+ * absorbs casualties first during defense and vanishes immediately when battle ends.
+ */
+export function getTigerDefenseMilitia(
+  defenderCity: CityState,
+  scenarioId: ScenarioId = DEFAULT_SCENARIO_ID,
+  absorbedTraits?: Record<string, string[]>
+): number {
+  if (defenderCity.troops <= 0) return 0;
+  const floor = getTigerMilitiaFloor(defenderCity.owner, scenarioId, absorbedTraits);
+  if (floor <= 0 || defenderCity.troops >= floor) return 0;
+  return floor - defenderCity.troops;
 }
 
 /**
@@ -709,10 +924,17 @@ export function getExpectedPowerRatio(
       hasRedHareHalberd,
       scenarioId,
       absorbedTraits: options?.absorbedTraits,
+      conquestGrowthStacks: options?.conquestGrowthStacks,
     });
+  const reliefMilitia = getTigerDefenseMilitia(
+    defenderCity,
+    scenarioId,
+    options?.absorbedTraits
+  );
+  const effectiveDefTroops = defenderCity.troops + reliefMilitia;
   const expectedDef = Math.max(
     1,
-    defenderCity.troops *
+    effectiveDefTroops *
       getDefenseMultiplier(
         defenderCity.owner,
         isCapital,
@@ -727,6 +949,32 @@ export function getExpectedPowerRatio(
       )
   );
   return expectedAtk / expectedDef;
+}
+
+/**
+ * Estimates surviving attacker troops in the conquered city (before pioneer/plunder bonuses),
+ * accounting for defender militia floor and attacker combat loss reduction ([맹호]/[+맹호]/[낭고]).
+ */
+export function estimatePostCaptureTroops(
+  attackerFaction: FactionId,
+  sendTroops: number,
+  defenderCity: CityState,
+  options?: CombatContextOptions
+): number {
+  const powerRatio = getExpectedPowerRatio(attackerFaction, sendTroops, defenderCity, options);
+  if (powerRatio <= 1.0 || sendTroops <= 0) return 0;
+  const scenarioId = options?.scenarioId ?? DEFAULT_SCENARIO_ID;
+  const ratioLeft = (powerRatio - 1) / powerRatio;
+  const baseRemaining = Math.max(1, Math.round(sendTroops * ratioLeft));
+  const lossReduction = getAttackLossReduction(
+    attackerFaction,
+    scenarioId,
+    options?.absorbedTraits
+  );
+  if (lossReduction <= 0) return baseRemaining;
+  const baseLosses = Math.max(0, sendTroops - baseRemaining);
+  const reducedLosses = Math.round(baseLosses * (1 - lossReduction));
+  return Math.min(sendTroops, Math.max(1, sendTroops - reducedLosses));
 }
 
 export function getCombatForecast(
@@ -788,10 +1036,17 @@ export function resolveCombat(
       hasRedHareHalberd,
       scenarioId,
       absorbedTraits: options?.absorbedTraits,
+      conquestGrowthStacks: options?.conquestGrowthStacks,
     }) *
     randomFactor;
+  const reliefMilitia = getTigerDefenseMilitia(
+    defenderCity,
+    scenarioId,
+    options?.absorbedTraits
+  );
+  const totalDefTroops = defenderCity.troops + reliefMilitia;
   const defensePower =
-    defenderCity.troops *
+    totalDefTroops *
     getDefenseMultiplier(
       defenderCity.owner,
       isCapital,
@@ -812,9 +1067,14 @@ export function resolveCombat(
   if (attackerWon) {
     const ratioLeft = (attackPower - defensePower) / Math.max(attackPower, 0.0001);
     const baseRemaining = Math.max(1, Math.round(sendTroops * ratioLeft));
-    if (attackerFaction === 'simayi') {
+    const lossReduction = getAttackLossReduction(
+      attackerFaction,
+      scenarioId,
+      options?.absorbedTraits
+    );
+    if (lossReduction > 0) {
       const baseLosses = Math.max(0, sendTroops - baseRemaining);
-      const reducedLosses = Math.round(baseLosses * (1 - SIMAYI_WIN_LOSS_REDUCTION));
+      const reducedLosses = Math.round(baseLosses * (1 - lossReduction));
       remainingTroops = Math.min(sendTroops, Math.max(1, sendTroops - reducedLosses));
       const saved = remainingTroops - baseRemaining;
       if (saved > 0) {
@@ -823,6 +1083,13 @@ export function resolveCombat(
     } else {
       remainingTroops = baseRemaining;
     }
+  } else if (reliefMilitia > 0) {
+    // Non-counted local militia absorb casualties first; surviving militia vanish after combat
+    const totalDefLosses = Math.round(
+      totalDefTroops * (attackPower / Math.max(defensePower, 0.0001))
+    );
+    const excessLosses = Math.max(0, totalDefLosses - reliefMilitia);
+    remainingTroops = Math.max(1, defenderCity.troops - excessLosses);
   } else {
     const ratioLeft = (defensePower - attackPower) / Math.max(defensePower, 0.0001);
     remainingTroops = Math.max(1, Math.round(defenderCity.troops * ratioLeft));
@@ -841,6 +1108,7 @@ export function resolveCombat(
     remainingTroops,
     ...(lossSaved ? { lossSaved } : {}),
     ...(fireBonusApplied ? { fireBonusApplied: true } : {}),
+    ...(reliefMilitia > 0 ? { reliefMilitiaTroops: reliefMilitia } : {}),
   };
 }
 
@@ -902,7 +1170,10 @@ export function executeMarchOrTransport(
     };
   }
 
-  const battle = resolveCombat(fromId, source.owner, sentTroops, target, rng, options);
+  const battle = resolveCombat(fromId, source.owner, sentTroops, target, rng, {
+    ...options,
+    cities: options?.cities ?? cities,
+  });
 
   if (battle.attackerWon) {
     const plunderBonus =
@@ -1090,24 +1361,31 @@ export function distributeCappedCityBonus(
   cities: Record<CityId, CityState>,
   faction: FactionId,
   perCityBonus: number,
-  maxTotalBonus: number
+  maxTotalBonus: number,
+  cityTroopCap: number = AUTO_RECRUIT_CITY_CAP
 ): Array<{ cityId: CityId; amount: number }> {
-  const owned = ALL_CITY_IDS.map((id) => cities[id]).filter((c) => c.owner === faction);
-  const count = owned.length;
+  const eligible = ALL_CITY_IDS.map((id) => cities[id]).filter(
+    (c) => c.owner === faction && c.troops < cityTroopCap
+  );
+  const count = eligible.length;
   if (count === 0) return [];
 
   if (count * perCityBonus <= maxTotalBonus) {
     const entries: Array<{ cityId: CityId; amount: number }> = [];
-    for (const city of owned) {
-      city.troops += perCityBonus;
-      entries.push({ cityId: city.id, amount: perCityBonus });
+    for (const city of eligible) {
+      const nextTroops = Math.min(cityTroopCap, city.troops + perCityBonus);
+      const added = nextTroops - city.troops;
+      if (added > 0) {
+        city.troops = nextTroops;
+        entries.push({ cityId: city.id, amount: added });
+      }
     }
     return entries;
   }
 
   const baseEach = Math.floor(maxTotalBonus / count);
   const remainder = maxTotalBonus % count;
-  const sortedLowestFirst = [...owned].sort((a, b) => {
+  const sortedLowestFirst = [...eligible].sort((a, b) => {
     if (a.troops !== b.troops) return a.troops - b.troops;
     return ALL_CITY_IDS.indexOf(a.id) - ALL_CITY_IDS.indexOf(b.id);
   });
@@ -1116,11 +1394,15 @@ export function distributeCappedCityBonus(
   );
 
   const entries: Array<{ cityId: CityId; amount: number }> = [];
-  for (const city of owned) {
-    const amount = baseEach + (remainderRecipients.has(city.id) ? 1 : 0);
-    if (amount > 0) {
-      city.troops += amount;
-      entries.push({ cityId: city.id, amount });
+  for (const city of eligible) {
+    const bonus = baseEach + (remainderRecipients.has(city.id) ? 1 : 0);
+    if (bonus > 0) {
+      const nextTroops = Math.min(cityTroopCap, city.troops + bonus);
+      const added = nextTroops - city.troops;
+      if (added > 0) {
+        city.troops = nextTroops;
+        entries.push({ cityId: city.id, amount: added });
+      }
     }
   }
   return entries;
@@ -2382,7 +2664,8 @@ export function planAiAction(
   redHareHalberdHolder: FactionId | null = null,
   usedFireThisTurn = false,
   guaranteedGreatFireFaction: FactionId | null = null,
-  absorbedTraits?: Record<string, string[]>
+  absorbedTraits?: Record<string, string[]>,
+  conquestGrowthStacks?: Record<string, number>
 ): AiActionPlan | null {
   const owned = getOwnedCities(cities, aiFaction);
   if (owned.length === 0) return null;
@@ -2440,95 +2723,215 @@ export function planAiAction(
               : aiFaction === 'menghuo'
                 ? 1.0
                 : 1.12;
-  const marchRatio: MarchRatio = 0.8;
+  const is195MajorAi = scenarioId === 'warlords_195' && aiFaction !== 'yuanshu';
+  const hasTiger =
+    !is195MajorAi &&
+    !isAmbush &&
+    getMinGarrisonTroops(aiFaction, resolvedScenarioId, absorbedTraits) === 1;
+  const hasNobleClan =
+    aiFaction === 'yuanshao' ||
+    hasAbsorbedTrait(aiFaction, 'yuanshao', resolvedScenarioId, absorbedTraits);
+  const candidateRatios: MarchRatio[] =
+    aiFaction === 'sunjian' || aiFaction === 'sunce' ? [0.8, 0.95] : [0.8];
   const minAttackCityTroops =
     getMinGarrisonTroops(aiFaction, resolvedScenarioId, absorbedTraits) === 1 ? 10 : 18;
-  const is195MajorAi = scenarioId === 'warlords_195' && aiFaction !== 'yuanshu';
+  const tigerMilitiaFloor = getTigerMilitiaFloor(aiFaction, resolvedScenarioId, absorbedTraits);
+  const attackLossReduction = getAttackLossReduction(
+    aiFaction,
+    resolvedScenarioId,
+    absorbedTraits
+  );
+  const combatOpts: CombatContextOptions = {
+    playerFaction,
+    scenarioId,
+    imperialSealHolder,
+    redHareHalberdHolder,
+    guaranteedGreatFireFaction,
+    absorbedTraits,
+    conquestGrowthStacks,
+    cities,
+  };
 
-  let bestAttack: { fromId: CityId; toId: CityId; score: number } | null = null;
+  // Compute multi-hop allied distance to frontline so rear cities (especially capped [명문] cities) push troops forward
+  const distToFront = new Map<CityId, number>();
+  const bfsQueue: CityId[] = [];
+  for (const city of owned) {
+    if (city.adjacent.some((adjId) => cities[adjId].owner !== aiFaction)) {
+      distToFront.set(city.id, 0);
+      bfsQueue.push(city.id);
+    }
+  }
+  let head = 0;
+  while (head < bfsQueue.length) {
+    const curId = bfsQueue[head++];
+    const curDist = distToFront.get(curId)!;
+    for (const adjId of cities[curId].adjacent) {
+      if (cities[adjId].owner === aiFaction && !distToFront.has(adjId)) {
+        distToFront.set(adjId, curDist + 1);
+        bfsQueue.push(adjId);
+      }
+    }
+  }
+
+  let bestAttack: { fromId: CityId; toId: CityId; ratio: MarchRatio; score: number } | null = null;
 
   for (const city of owned) {
     if (city.troops <= minAttackCityTroops) continue;
-    const sendTroops = getSendTroops(
-      city.troops,
-      marchRatio,
-      aiFaction,
-      resolvedScenarioId,
-      absorbedTraits
-    );
-    if (sendTroops <= 0) continue;
 
-    for (const adjId of city.adjacent) {
-      const target = cities[adjId];
-      if (target.owner === aiFaction) continue;
-
-      const combatOpts: CombatContextOptions | undefined =
-        playerFaction ||
-        scenarioId ||
-        imperialSealHolder ||
-        redHareHalberdHolder ||
-        guaranteedGreatFireFaction ||
+    for (const ratio of candidateRatios) {
+      const sendTroops = getSendTroops(
+        city.troops,
+        ratio,
+        aiFaction,
+        resolvedScenarioId,
         absorbedTraits
-          ? {
-              playerFaction,
-              scenarioId,
-              imperialSealHolder,
-              redHareHalberdHolder,
-              guaranteedGreatFireFaction,
-              absorbedTraits,
+      );
+      if (sendTroops <= 0) continue;
+      const remOrigin = city.troops - sendTroops;
+
+      for (const adjId of city.adjacent) {
+        const target = cities[adjId];
+        if (target.owner === aiFaction) continue;
+
+        const powerRatio = getExpectedPowerRatio(aiFaction, sendTroops, target, combatOpts);
+        const requiredRatio =
+          aiFaction === 'sunce'
+            ? 1.15
+            : is195MajorAi && target.owner === 'neutral'
+              ? 1.05
+              : minPowerRatio;
+        if (powerRatio < requiredRatio) continue;
+
+        let maxOriginOtherRival = 0;
+        for (const nId of city.adjacent) {
+          if (nId === adjId) continue;
+          const nCity = cities[nId];
+          if (nCity.owner !== aiFaction && nCity.owner !== 'neutral') {
+            maxOriginOtherRival = Math.max(maxOriginOtherRival, nCity.troops);
+          }
+        }
+
+        if (hasTiger) {
+          if (ratio === 0.95 && powerRatio < 1.2) {
+            continue;
+          }
+          const postOriginDefense = Math.max(remOrigin, tigerMilitiaFloor);
+          if (
+            target.owner === 'neutral' &&
+            maxOriginOtherRival > 0 &&
+            maxOriginOtherRival > postOriginDefense * 1.15 &&
+            powerRatio < 1.75
+          ) {
+            continue;
+          }
+        }
+
+        if (!is195MajorAi && !isAmbush && hasNobleClan && owned.length <= 7) {
+          if (
+            target.owner === 'neutral' &&
+            maxOriginOtherRival > 0 &&
+            maxOriginOtherRival > remOrigin * 1.3 &&
+            powerRatio < 1.85
+          ) {
+            continue;
+          }
+          if (target.owner !== 'neutral') {
+            const isEliminatingMove = ALL_CITY_IDS.every(
+              (cid) => cid === target.id || cities[cid].owner !== target.owner
+            );
+            if (!isEliminatingMove) {
+              let maxTargetEnemyThreat = maxOriginOtherRival;
+              for (const tAdjId of target.adjacent) {
+                if (tAdjId === city.id) continue;
+                const tAdj = cities[tAdjId];
+                if (tAdj.owner !== aiFaction && tAdj.owner !== 'neutral') {
+                  maxTargetEnemyThreat = Math.max(maxTargetEnemyThreat, tAdj.troops);
+                }
+              }
+              if (maxTargetEnemyThreat >= 20) {
+                const expectedSurvivors = estimatePostCaptureTroops(
+                  aiFaction,
+                  sendTroops,
+                  target,
+                  combatOpts
+                );
+                const plunder = hasAbsorbedTrait(
+                  aiFaction,
+                  'dongzhuo',
+                  resolvedScenarioId,
+                  absorbedTraits
+                )
+                  ? ABSORBED_DONGZHUO_PLUNDER_TROOPS
+                  : 0;
+                const postCaptureDef = Math.max(expectedSurvivors + plunder, tigerMilitiaFloor);
+                if (postCaptureDef < 29) {
+                  continue;
+                }
+              }
             }
-          : undefined;
-      const powerRatio = getExpectedPowerRatio(aiFaction, sendTroops, target, combatOpts);
-      const requiredRatio =
-        is195MajorAi && target.owner === 'neutral' ? 1.05 : minPowerRatio;
-      if (powerRatio < requiredRatio) continue;
+          }
+        }
 
-      const isCapitalTarget = scenario
-        ? scenario.capitalCityIds.includes(target.id)
-        : target.isImperial;
-      let score = powerRatio;
+        const isCapitalTarget = scenario
+          ? scenario.capitalCityIds.includes(target.id)
+          : target.isImperial;
+        let score = powerRatio;
 
-      if (is195MajorAi) {
-        if (target.owner === 'neutral') {
-          const discountedTarget: CityState = {
-            ...target,
-            troops: Math.max(15, target.troops - 25),
-          };
-          const pioneerRatio = getExpectedPowerRatio(
+        if (attackLossReduction > 0) {
+          const expectedSurvivors = estimatePostCaptureTroops(
             aiFaction,
             sendTroops,
-            discountedTarget,
+            target,
             combatOpts
           );
-          score = Math.min(pioneerRatio, powerRatio + 1.1) + 0.35;
-        } else if (imperialSealHolder && target.owner === imperialSealHolder) {
-          score = powerRatio + 2.2;
-        } else if (target.troops < 20) {
-          score = powerRatio + 1.8;
+          score += (expectedSurvivors / Math.max(sendTroops, 1)) * attackLossReduction * 0.35;
         }
-      } else if (aiFaction === 'sunjian' && target.owner === 'neutral') {
-        const discountedTarget: CityState = {
-          ...target,
-          troops: Math.max(15, target.troops - 10),
-        };
-        const neutralBonusRatio = getExpectedPowerRatio(
-          aiFaction,
-          sendTroops,
-          discountedTarget,
-          combatOpts
-        );
-        score = Math.min(neutralBonusRatio, powerRatio + 0.6) + 0.2;
-      } else if (target.owner === 'neutral') {
-        score += 0.12;
-      }
 
-      if (isCapitalTarget) score += 0.45;
-      if (isAmbush && ambushTargetFaction && target.owner === ambushTargetFaction) {
-        score += 3.0; // Ambush factions relentlessly prioritize the betrayed leader!
-      }
+        if (is195MajorAi) {
+          if (target.owner === 'neutral') {
+            const discountedTarget: CityState = {
+              ...target,
+              troops: Math.max(15, target.troops - 25),
+            };
+            const pioneerRatio = getExpectedPowerRatio(
+              aiFaction,
+              sendTroops,
+              discountedTarget,
+              combatOpts
+            );
+            score = Math.min(pioneerRatio, powerRatio + 1.1) + 0.35;
+          } else if (imperialSealHolder && target.owner === imperialSealHolder) {
+            score = powerRatio + 2.2;
+          } else if (target.troops < 20) {
+            score = powerRatio + 1.8;
+          }
+        } else if (target.owner === 'neutral') {
+          score += 0.12;
+        }
 
-      if (!bestAttack || score > bestAttack.score) {
-        bestAttack = { fromId: city.id, toId: target.id, score };
+        if (hasTiger && ratio === 0.95) {
+          if (remOrigin <= tigerMilitiaFloor) {
+            score += 0.1;
+          } else {
+            score -= 0.15;
+          }
+        } else if (aiFaction === 'sunce' && ratio === 0.95) {
+          score -= 0.18;
+        }
+
+        if (hasNobleClan && city.troops >= AUTO_RECRUIT_CITY_CAP) {
+          // Prefer marching from capped [명문] cities so they drop below AUTO_RECRUIT_CITY_CAP and resume auto-recruit
+          score += 0.35;
+        }
+
+        if (isCapitalTarget) score += 0.45;
+        if (isAmbush && ambushTargetFaction && target.owner === ambushTargetFaction) {
+          score += 3.0;
+        }
+
+        if (!bestAttack || score > bestAttack.score) {
+          bestAttack = { fromId: city.id, toId: target.id, ratio, score };
+        }
       }
     }
   }
@@ -2538,31 +2941,43 @@ export function planAiAction(
       type: 'attack',
       fromId: bestAttack.fromId,
       toId: bestAttack.toId,
-      ratio: marchRatio,
+      ratio: bestAttack.ratio,
     };
   }
 
-  // Try reinforcing frontline from a safe rear city with surplus troops
-  for (const city of owned) {
-    const isRear = city.adjacent.every((adjId) => cities[adjId].owner === aiFaction);
-    if (!isRear || city.troops < 42) continue;
+  const rearThreshold = hasNobleClan ? AUTO_RECRUIT_CITY_CAP : 42;
+  const rearCandidates = owned
+    .filter((city) => {
+      const dist = distToFront.get(city.id) ?? 0;
+      return dist > 0 && city.troops >= rearThreshold;
+    })
+    .sort((a, b) => {
+      if (hasNobleClan) {
+        const aCapped = a.troops >= AUTO_RECRUIT_CITY_CAP ? 1 : 0;
+        const bCapped = b.troops >= AUTO_RECRUIT_CITY_CAP ? 1 : 0;
+        if (bCapped !== aCapped) return bCapped - aCapped;
+      }
+      return b.troops - a.troops;
+    });
 
-    const frontlineNeighbor = city.adjacent
+  for (const city of rearCandidates) {
+    const cityDist = distToFront.get(city.id) ?? 0;
+    const closerAllies = city.adjacent
       .map((adjId) => cities[adjId])
-      .filter((n) => n.owner === aiFaction && n.adjacent.some((x) => cities[x].owner !== aiFaction))
-      .sort((a, b) => a.troops - b.troops)[0];
+      .filter((n) => n.owner === aiFaction && (distToFront.get(n.id) ?? cityDist) < cityDist)
+      .sort((a, b) => a.troops - b.troops);
 
-    if (frontlineNeighbor) {
+    if (closerAllies.length > 0) {
       return {
         type: 'transport',
         fromId: city.id,
-        toId: frontlineNeighbor.id,
+        toId: closerAllies[0].id,
         ratio: 0.8,
       };
     }
   }
 
-  // Otherwise recruit at the frontline city with fewest troops (or lowest troop city)
+  // Otherwise recruit at a frontline city
   const recruitPool =
     aiFaction === 'luzhi'
       ? owned.filter((c) => c.troops < LUZHI_CITY_TROOP_CAP)
@@ -2572,9 +2987,41 @@ export function planAiAction(
   const frontlineCities = recruitPool.filter((c) =>
     c.adjacent.some((adjId) => cities[adjId].owner !== aiFaction)
   );
-  const recruitTarget = (frontlineCities.length > 0 ? frontlineCities : recruitPool).sort(
-    (a, b) => a.troops - b.troops
-  )[0];
+  let recruitTarget: CityState;
+  if (aiFaction === 'sunjian' && frontlineCities.length > 1) {
+    const rivalFront = frontlineCities.filter((c) =>
+      c.adjacent.some((a) => cities[a].owner !== aiFaction && cities[a].owner !== 'neutral')
+    );
+    if (rivalFront.length > 0) {
+      const strikeReady = rivalFront
+        .filter((c) => c.troops >= tigerMilitiaFloor)
+        .sort((a, b) => b.troops - a.troops);
+      recruitTarget =
+        strikeReady[0] ?? [...rivalFront].sort((a, b) => b.troops - a.troops)[0];
+    } else {
+      recruitTarget = [...frontlineCities].sort((a, b) => b.troops - a.troops)[0];
+    }
+  } else if (!is195MajorAi && hasNobleClan && frontlineCities.length > 1) {
+    const rivalFront = frontlineCities.filter((c) =>
+      c.adjacent.some((a) => cities[a].owner !== aiFaction && cities[a].owner !== 'neutral')
+    );
+    const activePool = rivalFront.length > 0 ? rivalFront : frontlineCities;
+    const cappedFront = activePool
+      .filter((c) => c.troops >= AUTO_RECRUIT_CITY_CAP)
+      .sort((a, b) => b.troops - a.troops);
+    recruitTarget =
+      cappedFront[0] ?? [...activePool].sort((a, b) => b.troops - a.troops)[0];
+  } else if (aiFaction === 'sunce' && frontlineCities.length > 1) {
+    const urgentWeak = [...frontlineCities]
+      .filter((c) => c.troops < 30)
+      .sort((a, b) => a.troops - b.troops);
+    recruitTarget =
+      urgentWeak[0] ?? [...frontlineCities].sort((a, b) => b.troops - a.troops)[0];
+  } else {
+    recruitTarget = (frontlineCities.length > 0 ? frontlineCities : recruitPool).sort(
+      (a, b) => a.troops - b.troops
+    )[0];
+  }
 
   // Yuan Shu anti-snowball guard (195 Warlords ambush only): hold action instead of over-recruiting at >= 85 troops
   if (

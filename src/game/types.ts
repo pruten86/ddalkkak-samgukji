@@ -134,6 +134,7 @@ export interface BattleResult {
   remainingTroops: number;
   plunderBonus?: number;
   pioneerBonus?: number;
+  reliefMilitiaTroops?: number;
   lossSaved?: number;
   fireBonusApplied?: boolean;
 }
@@ -234,6 +235,10 @@ export interface GameState {
   pendingYellowTurbanSurrender: boolean;
   luzhiSurrenderGranted: boolean;
   absorbedTraits: Record<string, string[]>;
+  conquestGrowthStacks: Record<string, number>;
+  sunceStreakThisTurn: number;
+  absorbedSunceApRecoveredThisTurn: boolean;
+  sunceAutoEndTurnPending: boolean;
   pendingRelics: string[];
   isAiTurn: boolean;
   activeAiFaction: FactionId | null;

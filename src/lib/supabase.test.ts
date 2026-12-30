@@ -6,12 +6,20 @@ import {
   HALL_OF_FAME_SAVE_ERROR_MESSAGE,
   HALL_OF_FAME_SELECT_COLUMNS,
   buildHallOfFameInsertPayload,
+  computeArchive2026Summary,
   fetchHallOfFame,
+  filterHallOfFameBySeason,
   filterHallOfFameEntries,
   formatHallOfFameDateTime,
+  getDefaultHallOfFameSeason,
+  getEntrySeasonId,
   getHallOfFameFactionLabel,
+  groupHallOfFameEntriesByNickname,
+  isMissingTitleBadgeColumnError,
   normalizeHallOfFameRow,
+  normalizeNicknameKey,
   normalizeSupabaseUrl,
+  resolveSeasonTitleBadge,
   submitHallOfFameEntry,
   type HallOfFameEntry,
 } from './supabase';
@@ -582,3 +590,215 @@ test('getHallOfFameFactionLabel applies Wei/Shu/Wu state prefixes only to 208 an
   assert.equal(getHallOfFameFactionLabel('yuanshao', 'anti_dongzhuo'), '원소군');
   assert.equal(getHallOfFameFactionLabel('sunjian', 'anti_dongzhuo'), '손견군');
 });
+
+test('KST 2026/2027 season rollover, default tab auto-switch, whitespace-stripped duplicate nickname grouping, and 2026 archive summary work end-to-end', () => {
+  // 1) Exact KST 2027-01-01 00:00:00 rollover === UTC 2026-12-31T15:00:00.000Z
+  const beforeRolloverMs = Date.parse('2026-12-31T14:59:59.999Z'); // KST 2026-12-31 23:59:59.999
+  const exactRolloverMs = Date.parse('2026-12-31T15:00:00.000Z'); // KST 2027-01-01 00:00:00.000
+
+  assert.equal(getDefaultHallOfFameSeason(beforeRolloverMs), 'archive_2026');
+  assert.equal(getDefaultHallOfFameSeason(exactRolloverMs), 'season_2027');
+
+  assert.equal(getEntrySeasonId({ created_at: '2026-12-31T14:59:59Z' }), 'archive_2026');
+  assert.equal(getEntrySeasonId({ created_at: '2026-12-31T15:00:00Z' }), 'season_2027');
+  assert.equal(getEntrySeasonId({ created_at: null }), 'archive_2026');
+
+  // 2) Season filtering + duplicate nickname grouping (whitespace-stripped key) + 2026 summary
+  const mixedEntries: HallOfFameEntry[] = [
+    {
+      id: 'a1',
+      scenario_id: 'warlords_195',
+      nickname: '강동 소패왕',
+      faction: 'sunce',
+      rank: 'SS',
+      turns: 12,
+      lubu_defeated: true,
+      score: 11800,
+      created_at: '2026-12-30T10:00:00Z',
+    },
+    {
+      id: 'a2',
+      scenario_id: 'warlords_195',
+      nickname: '강동소패왕', // same whitespace-stripped key as '강동 소패왕'
+      faction: 'sunce',
+      rank: 'S',
+      turns: 17,
+      lubu_defeated: true,
+      score: 10400,
+      created_at: '2026-12-28T10:00:00Z',
+    },
+    {
+      id: 'a3',
+      scenario_id: 'three_kingdoms',
+      nickname: '  강동  소패왕 ',
+      faction: 'wei',
+      rank: 'A',
+      turns: 22,
+      lubu_defeated: false,
+      score: 9100,
+      created_at: '2026-11-15T10:00:00Z',
+    },
+    {
+      id: 'b1',
+      scenario_id: 'anti_dongzhuo',
+      nickname: '하북명문',
+      faction: 'yuanshao',
+      rank: 'SS',
+      turns: 14,
+      lubu_defeated: true,
+      score: 11200,
+      created_at: '2026-12-31T14:59:59Z', // last second of KST 2026
+    },
+    {
+      id: 'c1',
+      scenario_id: 'warlords_195',
+      nickname: '새해패왕',
+      faction: 'sunce',
+      rank: 'SS',
+      turns: 11,
+      lubu_defeated: true,
+      score: 12100,
+      created_at: '2026-12-31T15:00:00Z', // first second of KST 2027!
+    },
+  ];
+
+  assert.equal(normalizeNicknameKey(' 강동  소패왕 '), '강동소패왕');
+
+  const archive2026 = filterHallOfFameBySeason(mixedEntries, 'archive_2026');
+  const season2027 = filterHallOfFameBySeason(mixedEntries, 'season_2027');
+  assert.deepEqual(archive2026.map((e) => e.id), ['a1', 'a2', 'a3', 'b1']);
+  assert.deepEqual(season2027.map((e) => e.id), ['c1']);
+
+  const grouped2026 = groupHallOfFameEntriesByNickname(archive2026, 50);
+  assert.equal(grouped2026.length, 2);
+  assert.equal(grouped2026[0].representative.id, 'a1');
+  assert.equal(grouped2026[0].totalCount, 3);
+  assert.deepEqual(grouped2026[0].extraEntries.map((e) => e.id), ['a2', 'a3']);
+  assert.equal(grouped2026[1].representative.id, 'b1');
+  assert.equal(grouped2026[1].extraEntries.length, 0);
+
+  const summary = computeArchive2026Summary(mixedEntries);
+  assert.equal(summary.totalUnifications, 4); // excludes 2027 entry c1, counts all 4 2026 records
+  assert.equal(summary.topLord?.nickname, '강동 소패왕');
+  assert.equal(summary.topLord?.score, 11800);
+  assert.equal(summary.topFactions[0].faction, 'sunce');
+  assert.equal(summary.topFactions[0].count, 2);
+  assert.equal(summary.topFactions.length, 3);
+});
+
+test('resolveSeasonTitleBadge displays slim badge ONLY in 2027 season and strictly suppresses it in 2026 archive', () => {
+  const archiveRowWithBadge: HallOfFameEntry = {
+    id: 'arch-1',
+    scenario_id: 'warlords_195',
+    nickname: '연말패왕',
+    faction: 'sunce',
+    rank: 'SS',
+    turns: 11,
+    lubu_defeated: true,
+    score: 12000,
+    created_at: '2026-12-30T10:00:00Z',
+    title_badge: '전광석화',
+  };
+  const season2027Row: HallOfFameEntry = {
+    ...archiveRowWithBadge,
+    id: 's27-1',
+    created_at: '2027-01-02T01:00:00Z',
+    title_badge: '전광석화',
+  };
+
+  assert.equal(resolveSeasonTitleBadge(archiveRowWithBadge, 'archive_2026'), null);
+  assert.equal(resolveSeasonTitleBadge(archiveRowWithBadge, 'season_2027'), null);
+  assert.equal(resolveSeasonTitleBadge(season2027Row, 'archive_2026'), null);
+  assert.equal(resolveSeasonTitleBadge(season2027Row, 'season_2027'), '전광석화');
+});
+
+test('submitHallOfFameEntry automatically retries without title_badge when remote DB lacks title_badge column (zero downtime)', async () => {
+  assert.equal(
+    isMissingTitleBadgeColumnError({
+      code: 'PGRST204',
+      message: "Could not find the 'title_badge' column of 'hall_of_fame' in the schema cache",
+    }),
+    true
+  );
+  assert.equal(
+    isMissingTitleBadgeColumnError({
+      code: '23514',
+      message: 'new row violates check constraint',
+    }),
+    false
+  );
+
+  const insertPayloads: unknown[] = [];
+  const legacySchemaClient = {
+    from() {
+      return {
+        insert(rows: unknown) {
+          insertPayloads.push(rows);
+          const firstRow = Array.isArray(rows) ? (rows[0] as Record<string, unknown>) : {};
+          const hasTitleCol = 'title_badge' in firstRow;
+          return {
+            select() {
+              return {
+                async single() {
+                  if (hasTitleCol) {
+                    return {
+                      data: null,
+                      error: {
+                        code: 'PGRST204',
+                        message:
+                          "Could not find the 'title_badge' column of 'hall_of_fame' in the schema cache",
+                      },
+                    };
+                  }
+                  return {
+                    data: {
+                      id: 'db-2027-fallback',
+                      nickname: '새해군주',
+                      faction: 'sunce',
+                      turns: 11,
+                      rank_grade: 'SS',
+                      score: 12150,
+                      lubu_defeated: true,
+                      scenario_id: 'warlords_195',
+                      created_at: '2027-01-01T00:05:00Z',
+                    },
+                    error: null,
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  } as unknown as SupabaseClient;
+
+  const res = await submitHallOfFameEntry(
+    {
+      scenario_id: 'warlords_195',
+      nickname: '새해군주',
+      faction: 'sunce',
+      rank: 'SS',
+      turns: 11,
+      lubu_defeated: true,
+      score: 12150,
+      title_badge: '전광석화',
+    },
+    legacySchemaClient
+  );
+
+  assert.equal(insertPayloads.length, 2);
+  assert.equal(
+    (insertPayloads[0] as Array<Record<string, unknown>>)[0].title_badge,
+    '전광석화'
+  );
+  assert.equal(
+    'title_badge' in (insertPayloads[1] as Array<Record<string, unknown>>)[0],
+    false
+  );
+  assert.equal(res.source, 'supabase');
+  assert.equal(res.entry.nickname, '새해군주');
+  assert.equal(res.entry.title_badge, '전광석화');
+});
+
+

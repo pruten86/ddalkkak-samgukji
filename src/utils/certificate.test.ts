@@ -5,10 +5,14 @@ import {
   canSharePngFile,
   formatShareText,
   getCertificateFilename,
+  getRelicSheetSourceRect,
   isInAppBrowser,
   resolveDisplayNickname,
+  sanitizeCertificateRelics,
   type CertificateData,
 } from './certificate';
+import { CODEX_RELIC_ORDER } from '../game/codex';
+import { RELIC_SHEET_HEIGHT, RELIC_SHEET_WIDTH, type RelicId } from '../game/relics';
 
 const SAMPLE_CERT: CertificateData = {
   nickname: '제갈공명',
@@ -168,3 +172,29 @@ test('isInAppBrowser detects KakaoTalk and major in-app WebViews while returning
 test('canSharePngFile safely returns false when file is null or Web Share API is unavailable', () => {
   assert.equal(canSharePngFile(null), false);
 });
+
+test('Certificate 2.0 sanitizes relic lists, maps all 15 relic crop rects within 1600x900 bounds, and engraves titleBadge in share text', () => {
+  assert.deepEqual(sanitizeCertificateRelics(undefined), []);
+  assert.deepEqual(
+    sanitizeCertificateRelics(['lubu', 'sunce', 'lubu', 'invalid' as RelicId]),
+    ['lubu', 'sunce']
+  );
+
+  for (const relicId of CODEX_RELIC_ORDER) {
+    const rect = getRelicSheetSourceRect(relicId);
+    assert.ok(rect.sx >= 0, `${relicId} sx >= 0`);
+    assert.ok(rect.sy >= 0, `${relicId} sy >= 0`);
+    assert.ok(rect.sWidth > 0 && rect.sWidth === rect.sHeight, `${relicId} square crop`);
+    assert.ok(rect.sx + rect.sWidth <= RELIC_SHEET_WIDTH, `${relicId} within 1600px width`);
+    assert.ok(rect.sy + rect.sHeight <= RELIC_SHEET_HEIGHT, `${relicId} within 900px height`);
+  }
+
+  const withSealAndRelics = formatShareText({
+    ...SAMPLE_CERT,
+    titleBadge: '전광석화',
+    acquiredRelics: ['lubu', 'yuanshu'],
+  });
+  assert.ok(withSealAndRelics.includes('[전광석화] 제갈공명'));
+  assert.ok(withSealAndRelics.includes('획득 전리품:'));
+});
+

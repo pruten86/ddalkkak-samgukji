@@ -106,3 +106,90 @@ export function RelicIllustration({
     </div>
   );
 }
+
+interface RelicMiniIconProps {
+  relicId: RelicId;
+  sizePx?: number;
+  locked?: boolean;
+  title?: string;
+  className?: string;
+}
+
+/**
+ * Compact square high-res relic thumbnail cropped directly from `public/relics-sheet.jpg`
+ * (used at 28~36px in Unification Certificate 2.0 and 68~76px in the Three Kingdoms Codex).
+ */
+export function RelicMiniIcon({
+  relicId,
+  sizePx = 32,
+  locked = false,
+  title,
+  className = '',
+}: RelicMiniIconProps) {
+  const [sheetFailed, setSheetFailed] = useState(false);
+  const def = RELIC_DEFINITIONS[relicId];
+  const crop = RELIC_SHEET_CROPS[relicId];
+  const metrics = computeRelicCropMetrics(relicId);
+
+  useEffect(() => {
+    setSheetFailed(false);
+  }, [relicId]);
+
+  const spriteStyle: CSSProperties = {
+    position: 'absolute',
+    maxWidth: 'none',
+    width: `${metrics.widthPct}%`,
+    height: `${metrics.heightPct}%`,
+    left: `${metrics.leftPct}%`,
+    top: `${metrics.topPct}%`,
+    ...(locked
+      ? {
+          filter: 'grayscale(1) brightness(0.24) contrast(1.45) blur(0.8px)',
+        }
+      : undefined),
+  };
+
+  return (
+    <span
+      role="img"
+      aria-label={locked ? '미해금 전리품' : title ?? def.name}
+      title={locked ? undefined : title ?? `${def.name} (${def.shortBadge})`}
+      data-testid={`relic-mini-icon-${relicId}`}
+      data-locked={locked ? 'true' : 'false'}
+      style={{ width: `${sizePx}px`, height: `${sizePx}px` }}
+      className={`relative inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-md border ${
+        locked
+          ? 'border-[#5c4e3b] bg-[#211a13]'
+          : 'border-[#c89b3c] bg-[#f4e9d2] shadow-[0_2px_6px_rgba(44,28,8,0.2)]'
+      } ${className}`}
+    >
+      {!sheetFailed ? (
+        <img
+          src={RELIC_SHEET_URL}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          onError={() => setSheetFailed(true)}
+          className="pointer-events-none select-none"
+          style={spriteStyle}
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className="font-display text-xs font-black"
+          style={{ color: locked ? '#6e5e49' : def.accentColor }}
+        >
+          {locked ? '?' : crop.fallbackGlyph}
+        </span>
+      )}
+      {!locked && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[5px] ring-1 ring-inset ring-[#fff8e4]/60"
+        />
+      )}
+    </span>
+  );
+}
+

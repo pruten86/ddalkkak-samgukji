@@ -1,5 +1,11 @@
 import type { FactionId, PlayableFactionId, ScenarioId } from './types';
-import { FACTIONS, getScenarioFactionLabel } from './data';
+import {
+  ABSORBED_SUNJIAN_ATTACK_LOSS_REDUCTION,
+  ABSORBED_SUNJIAN_MILITIA_FLOOR,
+  AUTO_RECRUIT_CITY_CAP,
+  FACTIONS,
+  getScenarioFactionLabel,
+} from './data';
 
 export type MajorLegacyFactionId =
   | 'yuanshao'
@@ -156,7 +162,7 @@ export const RELIC_DEFINITIONS: Record<RelicId, RelicDefinition> = {
     accentColor: '#137a63',
     flavorQuote:
       '4대에 걸쳐 삼공을 배출한 원씨 가문의 거대한 문벌과 후원망을 흡수했습니다! 이제 가만히 있어도 각지 명문가에서 매달 신병을 보내옵니다.',
-    effectSummary: '문벌 계승 [+명문]: 매 턴 보유 거점당 병력 +4 자동 충원 (턴당 최대 +32)',
+    effectSummary: `문벌 계승 [+명문]: 매 턴 거점당 병력 +4 (합산 +32 · 자동 충원 최대 ${AUTO_RECRUIT_CITY_CAP}명)`,
   },
 
   // ③ ⚔️ 정예 군세 편입 (4종: dongzhuo, sunjian, wu, luzhi)
@@ -176,17 +182,17 @@ export const RELIC_DEFINITIONS: Record<RelicId, RelicDefinition> = {
   },
   sunjian: {
     id: 'sunjian',
-    name: '강동 맹호의 결사 기풍',
+    name: '강동 맹호 기상과 고정도',
     shortBadge: '[+맹호]',
     legendBadge: '+맹호',
     category: 'forces',
     categoryBadge: '⚔️ 정예 군세 편입',
-    categoryLabel: '강동 선봉 결사대 편입',
+    categoryLabel: '강동 선봉 결사대 · 고정도 계승',
     sourceFaction: 'sunjian',
     accentColor: '#c84b31',
     flavorQuote:
-      '죽음을 두려워하지 않던 강동의 호랑이 손견군의 선봉 기풍을 이어받았습니다! 성 지키는 문지기 한 명만 남겨두고 전 병력이 전선으로 뛰쳐나갑니다.',
-    effectSummary: '군세 편입 [+맹호]: 공격력 +10% · 출진/수송 시 최소 잔류 병력 1명',
+      '강동의 호랑이 손견이 휘두르던 고정도와 선봉 결사 기풍을 이어받았습니다! 문지기 한 명만 남기고 총공세로 밀어붙여도 주력 손실이 줄고, 빈 성은 현지 용병이 지켜냅니다.',
+    effectSummary: `군세 편입 [+맹호]: 공격 +10% · 최소 잔류 1명 · 공격 손실 ${Math.round(ABSORBED_SUNJIAN_ATTACK_LOSS_REDUCTION * 100)}% 경감 · 용병 방어 ${ABSORBED_SUNJIAN_MILITIA_FLOOR} 보장`,
   },
   wu: {
     id: 'wu',
@@ -230,8 +236,9 @@ export const RELIC_DEFINITIONS: Record<RelicId, RelicDefinition> = {
     sourceFaction: 'sunce',
     accentColor: '#d94826',
     flavorQuote:
-      '단숨에 강동을 평정했던 소패왕 손책의 번개 같은 기동 강습 전술을 흡수했습니다! 뒤를 안 보던 방어 허점은 빼고 매서운 돌파력만 남겼습니다.',
-    effectSummary: '병략 체득 [+강습]: 모든 공격 전투력 +15%',
+      '파죽지세로 강동을 휩쓸던 소패왕 손책의 연격 강습 병략을 흡수했습니다! 공격 실패 시 멈춰 서야 했던 위험은 덜어내고, 성을 함락할수록 날카로워지는 기세와 첫 함락 추가 기동력만 챙겼습니다.',
+    effectSummary:
+      '병략 체득 [+강습]: 성지 함락마다 공격력 +2% 영구 누적(최대 +14%) · 매 턴 첫 함락 시 행동력 +1 즉시 회복',
   },
   simayi: {
     id: 'simayi',
