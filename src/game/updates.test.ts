@@ -64,6 +64,11 @@ test('v2.5 is latest with optimized /update-v25-banner.jpg (<= 350KB) and 3 stru
   const v24 = UPDATE_NOTES[1];
   assert.equal(v24.version, 'v2.4');
   assert.equal(v24.badge, undefined);
+  assert.equal(v24.bannerImage, PROMO_V24_BANNER_URL);
+  assert.equal(
+    fs.existsSync(path.resolve(process.cwd(), 'public/promo-v24.jpg')),
+    true
+  );
   assert.equal(v24.sections?.length, 3);
 
   const v23 = UPDATE_NOTES[2];

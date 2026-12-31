@@ -78,6 +78,7 @@ export const UPDATE_NOTES: readonly UpdateNoteEntry[] = [
     version: 'v2.4',
     date: '이전 업데이트',
     title: '15인 군웅 풀 보이스 & 유산 계승 · 밸런스 대개편',
+    bannerImage: PROMO_V24_BANNER_URL,
     summary:
       '전 시나리오 15인 군웅 한국어 사극 육성 풀 보이스가 전면 탑재되고, 명예의 전당 공정 경쟁을 위한 원소·사마의·유물 밸런스 개편과 4대 역사 시나리오 「군웅 유산 계승」 및 15종 전용 이벤트 연출이 추가되었습니다.',
     previewPortraits: ['yuanshao', 'simayi', 'shu', 'yellow_turban', 'luzhi'],
